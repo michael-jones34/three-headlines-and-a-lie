@@ -153,6 +153,7 @@ def filter_and_clean_parts(scraped_edition):
     if len (questions_and_answers) > 4:
         del questions_and_answers[:-4]
 
+    # If the answer is combined into the same chunk as question 4
     if (answer_search.search(questions_and_answers[3].lower()) 
     or answer_hash_search.search(questions_and_answers[3].lower()) 
     or answer_hash_search2.search(questions_and_answers[3].lower())):
@@ -162,6 +163,7 @@ def filter_and_clean_parts(scraped_edition):
         answer_list = [item for item in answer_parts_stripped if item]
         answer = answer_list[0]
         questions_and_answers.append(answer)
+    # Else the answer is in a chunk separate from question 4
     else:
         answer = [item for item in split_quiz if (answer_search.search(item.lower()) and item.startswith("[morningbrew.com")) 
                                                 or answer_hash_search.search(item.lower())

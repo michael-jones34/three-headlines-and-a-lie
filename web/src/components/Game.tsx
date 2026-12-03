@@ -711,40 +711,51 @@ export default function Game() {
             </button>
           </p>
 
-          <p className="mt-4 text-[#18283D]/80 leading-relaxed">
-            This project explores how well humans and machine learning models can
-            distinguish genuine news headlines from fabricated ones.
-          </p>
+          <details className="mt-4 group">
+            <summary className="cursor-pointer text-sm font-medium text-[#18283D]/80 hover:text-[#C6534B]">
+              About this project
+              <span className="ml-2 inline-block transition-transform duration-200 group-open:rotate-180">
+                ↓
+              </span>
+            </summary>
 
-          <p className="mt-3 text-[#18283D]/80 leading-relaxed">
-            The work began with a collection of headline quizzes from Morning Brew,
-            which were curated and structured into a dataset suitable for machine
-            learning. This provided labelled examples of real and fabricated
-            headlines that could be used to train and evaluate predictive models.
-          </p>
+            <div className="mt-3">
+              <p className="text-[#18283D]/80 leading-relaxed">
+                This project explores how well humans and machine learning models can
+                distinguish genuine news headlines from fabricated ones.
+              </p>
 
-          <p className="mt-3 text-[#18283D]/80 leading-relaxed">
-            Several different approaches were investigated, ranging from
-            traditional natural language processing techniques, such as TF-IDF
-            and logistic regression, to modern transformer-based models including
-            MiniLM and DistilBERT. An instruction-tuned large language model,
-            Llama 3.2, was also fine-tuned using parameter-efficient training
-            techniques.
-          </p>
+              <p className="mt-3 text-[#18283D]/80 leading-relaxed">
+                The work began with a collection of headline quizzes from Morning Brew,
+                which were curated and structured into a dataset suitable for machine
+                learning. This provided labelled examples of real and fabricated
+                headlines that could be used to train and evaluate predictive models.
+              </p>
 
-          <p className="mt-3 text-[#18283D]/80 leading-relaxed">
-            The models were evaluated against held-out data to assess how well
-            they could generalise to headlines they had not encountered during
-            training. Their performance provides an interesting comparison
-            between different modelling approaches, from relatively lightweight
-            classifiers to larger language models.
-          </p>
+              <p className="mt-3 text-[#18283D]/80 leading-relaxed">
+                Several different approaches were investigated, ranging from
+                traditional natural language processing techniques, such as TF-IDF
+                and logistic regression, to modern transformer-based models including
+                MiniLM and DistilBERT. An instruction-tuned large language model,
+                Llama 3.2, was also fine-tuned using parameter-efficient training
+                techniques.
+              </p>
 
-          <p className="mt-3 text-[#18283D]/80 leading-relaxed">
-            Now it's your turn. Play the quizzes, test your own ability to spot
-            fabricated headlines, and see how your performance compares with
-            the models.
-          </p>
+              <p className="mt-3 text-[#18283D]/80 leading-relaxed">
+                The models were evaluated against held-out data to assess how well
+                they could generalise to headlines they had not encountered during
+                training. Their performance provides an interesting comparison
+                between different modelling approaches, from relatively lightweight
+                classifiers to larger language models.
+              </p>
+
+              <p className="mt-3 text-[#18283D]/80 leading-relaxed">
+                Now it's your turn. Play the quizzes, test your own ability to spot
+                fabricated headlines, and see how your performance compares with
+                the models.
+              </p>
+            </div>
+          </details>
         </div>
       </main>
     );

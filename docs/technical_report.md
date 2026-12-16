@@ -26,9 +26,22 @@ The objective of the data acquisition stage was to construct a clean, reproducib
 
 ### 2.1.1. Identifying and retrieving relevant issues
 
-The first challenge was identifying which newsletter editions contained the quiz. *Morning Brew* provides an online archive through an API endpoint (`https://www.morningbrew.com/api/sanity/issues/archive?end=100000`), returning issue metadata including publication dates, identifiers and URL slugs. These slugs could be appended to the general newsletter URL to access individual editions. The archive enabled the relevant historical issues to be enumerated and selected programmatically, avoiding the need to locate and retrieve each edition manually.
+The first challenge was understanding how it would be possible to access editions without manually searching for them on the newsletter archive webpage. After some investigation it was determined that *Morning Brew* provided an online archive through an API endpoint (`https://www.morningbrew.com/api/sanity/issues/archive?end=100000`), returning issue metadata including publication dates, identifiers and URL slugs. These slugs could be appended to the general newsletter URL to access individual editions. The archive also enabled the relevant historical issues to be enumerated and selected programmatically during later automated ingestion, avoiding the need to locate and retrieve each edition manually.
 
-The quiz's publication schedule and naming conventions changed over time. Earlier editions were published on Saturdays under the title *Saturday Headlines*, with the earliest identified example dated 2019-10-26. This format continued through 2020-10-31, before the more recent Thursday version began on 2020-11-05. Candidate selection for editions with quizzes from the API endpoint therefore used publication dates and the appropriate day of the week as its primary basis. Saturday editions from 2019-10-26 to 2020-10-31 and Thursday editions from 2020-11-05 onwards were considered, subject to the subsequent extraction and exclusion rules. Older versions used a dated slug, but after 2021-09-30 the convention changed to use a named slug. 
+<div style="font-style: italic;">
+
+Note, at the time of writing this report (a few months after running the data ingestion pipeline) it has been discovered that Morning Brew has changed its archive API. The previous endpoint, `/api/sanity/issues/archive?end=10000`, no longer returns a valid response (HTTP 404). The replacement endpoint is `/api/archive/daily`.
+
+The new endpoint returns editions in batches of 10, using cursor-based pagination. Each response contains an items array and a nextCursor object containing `lastPublishDate` and `lastId`. These values are passed back to the endpoint as a URL-encoded JSON cursor query parameter to retrieve the next batch.
+
+The underlying edition metadata remains broadly consistent with the previous structure, retaining fields including `_id`, `slug`, `subjectLine` and `previewText`. However, the publication date field has changed from `date` to `publishDate`, and a `dateLabel` field has been added.
+
+The new endpoint therefore retains the information needed to identify editions and construct their corresponding issue URLs. However, the existing ingestion implementation is no longer compatible with the new endpoint and response structure. The original implementation has been retained unchanged as there is no need for it to be updated for the purposes of this project at this stage, but it is noted that `scripts/ingestion.py` will no longer work as shown in this repo.
+
+</div>
+
+Having determined how to access individual editions, it was necessary to determine which contained the quiz. The quiz's publication schedule and naming conventions changed over time. Earlier editions were published on Saturdays under the title *Saturday Headlines*, with the earliest identified example dated 2019-10-26. This format continued through 2020-10-31, before the more recent Thursday version began on 2020-11-05. Candidate selection for editions with quizzes from the API endpoint therefore used publication dates and the appropriate day of the week as its primary basis. Saturday editions from 2019-10-26 to 2020-10-31 and Thursday editions from 2020-11-05 onwards were considered, subject to the subsequent extraction and exclusion rules. Older versions used a dated slug, but after 2021-09-30 the convention changed to use a named slug.
+
 
 Not every candidate edition contained the standard quiz. Some issues contained special formats, including awards, year-in-review material, subject-specific quizzes and editions with a different number of headlines. For example, a special edition containing ten headlines did not conform to the intended classification problem (and also recycled old headlines), while a CES-themed quiz concerned product concepts rather than ordinary news headlines. These were excluded where they did not represent the same underlying task: identifying one fabricated headline from a set of four. 
 
@@ -174,6 +187,13 @@ The resulting artefacts - `archive.json`, `quizzes.json`, `ml_dataset.json`, `ma
 
 # 3. Modelling Methodology
 
+3.6. Fine-tuned Encoder-only Transformer (DistilBERT)
+3.6.1. Headline-level Classification
+3.6.2. Quiz-level Classification Using Concatenated Headlines
+3.6.3. Quiz-level Classification Using a Shared Scorer
+3.7. Fine-tuned Decoder-only Transformer (Llama 3.2 3B)
+3.8. Frontier LLM Evaluation
+
 ## 3.1. Overview of Modelling Approaches
 
 A range of modelling approaches was selected to investigate the effectiveness of different machine learning techniques for identifying fabricated headlines. The selection progressed from simple statistical baselines through traditional machine learning and neural networks to pretrained transformer models and frontier LLMs. This provided an opportunity to compare approaches of increasing complexity and capability, while also investigating the potential benefits of pretrained language representations.
@@ -186,13 +206,13 @@ The approaches investigated are outlined below.
 
 - **Vanilla neural network + sentence embeddings**: A multilayer perceptron (MLP) was selected to investigate whether a nonlinear classification model could extract more useful information from the sentence embeddings than LR. This also provides a relatively simple neural network comparison before introducing pretrained transformer architectures.
 
-- **Fine-tuned encoder-only transformer**: DistilBERT was selected as a pretrained transformer architecture widely used for natural language processing and text classification. It is a smaller, more computationally efficient variant of BERT, making it a reasonable choice for a relatively straightforward classification task and a limited training dataset. Its pretrained language representations also offer the potential to capture contextual information beyond that available from fixed sentence embeddings.
+- **Fine-tuned pretrained encoder-only transformer**: DistilBERT was selected as a pretrained transformer architecture widely used for natural language processing and text classification. It is a smaller, more computationally efficient variant of BERT, making it a reasonable choice for a relatively straightforward classification task and a limited training dataset. Its pretrained language representations also offer the potential to capture contextual information beyond that available from fixed sentence embeddings.
 
-- **Fine-tuned decoder-only transformer**: Llama 3.2 3B was selected as an open-weight autoregressive language model, providing an opportunity to investigate whether a generative architecture could learn to perform the task. Its substantially larger parameter count also represents a step up in model scale from the encoder-based approaches. The availability of its model weights and support for parameter-efficient fine-tuning made it a suitable candidate for this investigation.
+- **Fine-tuned pretrained decoder-only transformer**: Llama 3.2 3B was selected as an open-weight autoregressive language model, providing an opportunity to investigate whether a generative architecture could learn to perform the task. Its substantially larger parameter count also represents a step up in model scale from the encoder-based approaches. The availability of its model weights and support for parameter-efficient fine-tuning made it a suitable candidate for this investigation.
 
 - **Frontier LLMs**: Four models were selected to investigate the capabilities of more advanced proprietary language models: GPT-5 nano, GPT-6 Astra, Claude Haiku 4.5 and Claude Fable 5.1. These comprised two models from each of OpenAI and Anthropic, with a smaller, less expensive option and a more capable, larger option (the most advanced available at the time of evaluating) from each provider. Their inclusion provides a comparison between models specifically trained for the task and general-purpose language models with substantially greater pretrained capabilities.
 
-The following sections describe the methodology and implementation of each approach in more detail.
+The following sections describe the methodology and implementation of each approach in more detail. For each model section, the  bracketed terms in the title are what the specific models will be referred to as in subsequent model comparison.
 
 ## 3.2. Experimental Framework
 
@@ -244,20 +264,1199 @@ This produced a test accuracy of **28.36%**, providing a reference point for ass
 
 Two LR classifiers were trained using different representations of headline text: TF-IDF features and pretrained sentence embeddings. In both cases, the classifiers were trained to distinguish between real and fabricated headlines.
 
-### 3.4.1. TF-IDF Features
+### 3.4.1. TF-IDF Features (TF-IDF + LR)
 
 The first approach used TF-IDF to convert headline text into numerical feature vectors. TF-IDF represents each headline according to the words and phrases it contains, assigning greater weight to terms that are relatively distinctive across the dataset and lower weight to terms that occur frequently across many headlines.
 
 The vectoriser was configured to retain a maximum of 5,000 features, incorporating both individual words (unigrams) and two-word sequences (bigrams). Stop words were retained rather than removed as it was considered that in short headlines they could be part of meaningful names or phrases.
 
-A LR classifier was trained using the resulting feature vectors and their corresponding binary headline labels. The classifier produced probabilities for the real and fabricated classes (CHECK THIS, I CAN'T REMEMBER IF IT PRODUCES PROBABILITIES FOR BOTH CLASSES), which were used to determine the predicted fabricated headline within each quiz.
+A LR classifier was trained using the resulting feature vectors and their corresponding binary headline labels. The classifier produced probabilities for the real and fabricated classes. The probabilities for the fabricated class were used to determine the predicted fabricated headline by selecting the highest value within each quiz set.
 
 On the held-out test set, this approach achieved an accuracy of **43.28%** (29 out of 67 quizzes).
 
-### 3.4.2. Sentence Embeddings
+### 3.4.2. Sentence Embeddings (MiniLM + LR)
 
 The second approach replaced the frequency-based TF-IDF representation with dense sentence embeddings generated using the pretrained all-MiniLM-L6-v2 model. This model converts each headline into a numerical vector intended to capture its semantic meaning, rather than representing it solely through the frequency of individual words and phrases.
 
-Embeddings were generated for the training and test headlines using the pretrained model. A LR classifier was then trained on the training embeddings and their corresponding binary labels. As with the TF-IDF approach, the classifier produced probabilities for the real and fabricated classes, which were used to determine the predicted fabricated headline within each quiz.
+Embeddings were generated for the training and test headlines using the pretrained model. A LR classifier was then trained on the training embeddings and their corresponding binary labels. As with the TF-IDF approach, the classifier produced probabilities for the real and fabricated classes, and the predicted fabricated headline was selected in the same way based on highest probability of being fabricated in a quiz.
 
 On the held-out test set, this approach achieved an accuracy of **47.76%** (32 out of 67 quizzes).
+
+## 3.5. Vanilla Neural Network (MiniLM + MLP)
+
+A MLP was trained using the sentence embeddings generated by all-MiniLM-L6-v2. This retained the same text representation as the sentence-embedding LR approach, but replaced the linear classifier with a neural network capable of learning nonlinear relationships between the input features and headline labels.
+
+The network consisted of three fully connected linear layers. The first layer mapped the 384-dimensional input embeddings to 128 neurons, followed by a ReLU activation. The second layer contained 64 neurons, also followed by a ReLU activation. The final layer mapped these to a single output logit for each headline.
+
+The embeddings were converted into PyTorch tensors for training. The validation set was used to monitor model performance during training and support early stopping. The model was trained using binary cross-entropy loss with logits (`BCEWithLogitsLoss`) and the Adam optimiser, with a learning rate of 0.001. Training was conducted in batches of 32, with the training data shuffled between epochs, for a maximum of 20 epochs.
+
+Early stopping was implemented using validation loss. The model weights were saved whenever the validation loss improved, and training was stopped if the loss failed to improve for five consecutive epochs. The saved weights corresponding to the lowest validation loss were retained for evaluation. To assess the effect of random initialisation on performance, the experiment was repeated ten times using different random seeds.
+
+For each headline, a trained network produced a raw output logit. Within each quiz, the headline with the highest logit was selected as the predicted fabricated headline.  Test accuracy across the ten runs ranged from 43.28% to 47.76%, with a mean accuracy of **46.42%**. In addition, the predicted probabilities determined by applying a sigmoid to the output logit for each headline were averaged across the ten runs, and the highest mean probability of belonging to the fabricated class was used to select the predicted headline within each quiz. This produced an accuracy of **46.27%** (31 out of 67 quizzes). The accuracy of the probability-averaged predictions was very similar to the mean accuracy across individual runs, indicating that combining predictions across different initialisations did not materially change overall performance. The latter value will be taken as the reported accuracy of the model.
+
+## 3.6. Fine-tuned Encoder-only Transformer (DistilBERT)
+
+DistilBERT was fine-tuned for the fabricated-headline detection task using three different approaches. The first treated each headline as an independent binary classification example, while the subsequent approaches formulated the task as a four-way quiz-level classification problem. These experiments investigated whether modelling the quiz as a whole, rather than classifying headlines independently, could improve performance. 
+
+### 3.6.1. Headline-level Classification (DistilBERT Headline)
+
+The initial approach treated each headline as an independent example, with the objective of classifying it as either real or fabricated. A binary classification head was used with the pretrained DistilBERT model, which was fine-tuned using the training dataset and corresponding binary headline labels.
+
+The initial implementation used a maximum sequence length of 512 tokens. However, this was considerably longer than necessary for the relatively short headlines in the dataset. The maximum sequence length was subsequently reduced to 50 tokens, accommodating all headlines, which had a maximum length of 47 tokens.
+
+Training used the validation dataset to monitor loss and implement early stopping, with the model achieving its best validation loss during the first epoch. The trained model produced logits for the real and fabricated classes, which were converted into probabilities using a softmax function across the pair of logits. The probability assigned to the fabricated class was then used to determine the predicted fabricated headline within each quiz, selecting the highest value across the four headlines.
+
+On the held-out test set, this approach achieved an accuracy of **46.27%** (31 out of 67 quizzes).
+
+### 3.6.2. Quiz-level Classification Using Concatenated Headlines (DistilBERT Concat)
+
+The second approach reformulated the task as a four-way classification problem, with the objective of predicting the position of the fabricated headline directly. Rather than processing each headline independently, all four headlines within a quiz were concatenated into a single input sequence, separated by the model's separator token. This method was trialled to understand whether giving the model the context of the rest of the quiz could improve its performance.
+
+The classification head was adapted to output four classes, corresponding to the possible positions of the fabricated headline. The model was then fine-tuned using complete quizzes and their corresponding fabricated headline positions, with the general training approach retained from the headline-level experiment.
+
+The best performance was found to occur at the end of epoch 3. This approach achieved an accuracy of **28.36%** (19 out of 67 quizzes) on the held-out test set. During training, the model exhibited substantial positional bias, with predictions collapsing onto particular headline positions (0 and 3) rather than being distributed across all four. Training performance also increased considerably more than validation performance, indicating overfitting on position rather than headline content.
+
+
+### 3.6.3. Quiz-level Classification Using a Shared Scorer (DistilBERT Shared)
+
+The poor performance and positional bias observed with DistilBERT Concat motivated a further change in architecture. Rather than concatenating the headlines into a single input, the next approach retained separate headline inputs and applied the same scoring network to each one. This produced an individual score for each headline, with the four scores subsequently compared to identify the predicted fabricated headline.
+
+Using the same scoring network for all four headlines meant that the classification architecture did not contain separate trainable weights associated with individual headline positions. Training was structured around complete quizzes, with a custom scoring architecture and collate function implemented to accommodate the grouped inputs and corresponding labels. A cross-entropy loss was calculated using the four scores within each quiz and the known position of the fabricated headline. Other training settings were broadly retained from the preceding quiz-level approach.
+
+Unlike the concatenated approach, the headlines were not processed jointly through the transformer's self-attention mechanism. Consequently, the model could not directly learn relationships between headlines through cross-headline attention, although it retained the ability to score each headline using its contextual representation.
+
+This approach achieved an accuracy of **49.25%** (33 out of 67 quizzes) on the held-out test set, with the best validation loss occurring during the first epoch. The shared scoring architecture also produced predictions across a more balanced distribution of headline positions than the concatenated approach.
+
+## 3.7. Fine-tuned Decoder-only Transformer (Llama 3.2 3B)
+
+Llama 3.2 3B was selected as an open-weight, decoder-only autoregressive language model, providing an opportunity to investigate a generative approach to the fabricated-headline detection task. Unlike the encoder-only models, which were trained to classify headlines, Llama was fine-tuned to identify the fabricated headline from a natural-language prompt containing all four headlines in a quiz.
+
+Due to the model's size, parameter-efficient fine-tuning was performed using Quantised Low-Rank Adaptation (QLoRA), combining 4-bit quantisation of the base model with Low-Rank Adaptation (LoRA). Quantisation reduced the memory required to load the model, while LoRA introduced small, trainable adapter matrices into selected layers. This allowed the model to be adapted to the task without updating the original model weights, substantially reducing the memory requirements for training. Approximately 18 million adapter parameters were trainable, while the original model parameters remained frozen.
+
+Each training example consisted of a complete quiz presented as a prompt, asking the model to identify which of the four headlines was fabricated. Answers were labelled 1–4, rather than using the zero-based indexing adopted for the other models, to provide a more natural response format for a language model. An example prompt is shown below:
+
+```text
+Identify which of the four following headlines is fake:
+
+1. [First headline]
+2. [Second headline]
+3. [Third headline]
+4. [Fourth headline]
+
+Answer: [Answer position]
+```
+
+The model was trained for three epochs without early stopping. Training and validation loss indicated divergence towards the end of the second epoch, suggesting that further training was unlikely to improve generalisation. Consequently, the checkpoint from the second epoch was selected for evaluation.
+
+For inference, the model was fed prompts with the same structure as that used for training but with the answer index left blank. The model's output logits were then examined for the tokens corresponding to the four possible answers (1–4). Rather than relying on free-form generated responses, the answer token with the highest logit among these four options was selected as the prediction. This ensured that the model's output was restricted to the four possible headline positions.
+
+On the held-out test set, Llama 3.2 3B achieved an accuracy of **56.72%** (38 out of 67 quizzes).
+
+## 3.8. Frontier LLM Evaluation
+
+Four general-purpose frontier language models were evaluated to compare their performance with the task-specific models. These comprised GPT-5 nano and GPT-6 Astra from OpenAI, and Claude Haiku 4.5 and Claude Fable 5.1 from Anthropic. Two models from each provider were selected to include both smaller, lower-cost models and the most capable model at the time of evaluation. Unlike the preceding models, these were evaluated without task-specific fine-tuning.
+
+Each model was given a natural-language prompt containing all four headlines and asking it to identify the fabricated headline, following the same structure used to fine-tune and evaluate Llama 3.2 3B. Structured outputs were used to constrain the response to one of the four possible answer indices (1–4), allowing predictions to be extracted consistently without relying on free-form generated text. All four models were evaluated on the same held-out test set of 67 quizzes, with each quiz evaluated once per model.
+
+The resulting test accuracies are summarised in Table X.
+
+| Provider | Model | Test accuracy |
+|---|---|---:|
+| OpenAI | GPT-5 nano | 40.30% |
+| OpenAI | GPT-6 Astra | 88.06% |
+| Anthropic | Claude Haiku 4.5 | 59.70% |
+| Anthropic | Claude Fable 5.1 | 88.06% |
+
+GPT-6 Astra and Claude Fable 5.1 achieved the highest accuracy, both correctly identifying the fabricated headline in 88.1% of the test quizzes (59 out of 67).
+
+## 3.9. Summary of Modelling Results
+
+Following the dataset corrections described in Section 2.4.2, all models were retrained or re-evaluated using the corrected dataset. The results reported throughout this section use the corrected dataset and represent the final results for each model. The resulting accuracies were generally close to those obtained before the corrections, with differences small enough to fall within the variation observed between runs. The only model which displayed different behaviour on samples where data was affected was GPT-5 nano which changed its prediction from incorrect to correct on instances where the number truncation at the start of the headline was fixed. 
+
+Table X summarises the test accuracy achieved by each approach on the held-out test set.
+
+| Approach | Model | Test accuracy |
+|---|---|---:|
+| Baseline | Uniform random | 24.55% |
+| Baseline | Majority position | 28.36% |
+| Logistic Regression | TF-IDF | 43.28% |
+| Logistic Regression | MiniLM sentence embeddings | 47.76% |
+| Neural network | MiniLM + MLP | 46.27% |
+| Encoder-only transformer | DistilBERT Headline | 46.27% |
+| Encoder-only transformer | DistilBERT Concat | 28.36% |
+| Encoder-only transformer | DistilBERT Shared | 49.25% |
+| Decoder-only transformer | Llama 3.2 3B QLoRA | 56.72% |
+| Frontier LLM | GPT-5 nano | 40.30% |
+| Frontier LLM | GPT-6 Astra | 88.06% |
+| Frontier LLM | Claude Haiku 4.5 | 59.70% |
+| Frontier LLM | Claude Fable 5.1 | 88.06% |
+
+The results show a progression from the baseline and traditional machine learning approaches through to the more capable language models, although performance varied considerably between architectures and individual models. The highest accuracy was achieved by GPT-6 Astra and Claude Fable 5.1, both achieving 88.06% on the held-out test set. The following section examines these results in greater detail and compares the relative strengths and limitations of the different approaches.
+
+# 4. Results Comparison
+
+
+<style type="text/css">
+#T_49ba9_row0_col0, #T_49ba9_row0_col1, #T_49ba9_row1_col0, #T_49ba9_row1_col1, #T_49ba9_row2_col0, #T_49ba9_row2_col1, #T_49ba9_row3_col0, #T_49ba9_row3_col1, #T_49ba9_row4_col0, #T_49ba9_row4_col1, #T_49ba9_row5_col0, #T_49ba9_row5_col1, #T_49ba9_row6_col0, #T_49ba9_row6_col1, #T_49ba9_row7_col0, #T_49ba9_row7_col1, #T_49ba9_row8_col0, #T_49ba9_row8_col1, #T_49ba9_row9_col0, #T_49ba9_row9_col1, #T_49ba9_row10_col0, #T_49ba9_row10_col1, #T_49ba9_row11_col0, #T_49ba9_row11_col1, #T_49ba9_row12_col0, #T_49ba9_row12_col1, #T_49ba9_row13_col0, #T_49ba9_row13_col1, #T_49ba9_row14_col0, #T_49ba9_row14_col1, #T_49ba9_row15_col0, #T_49ba9_row15_col1, #T_49ba9_row16_col0, #T_49ba9_row16_col1, #T_49ba9_row17_col0, #T_49ba9_row17_col1, #T_49ba9_row18_col0, #T_49ba9_row18_col1, #T_49ba9_row19_col0, #T_49ba9_row19_col1, #T_49ba9_row20_col0, #T_49ba9_row20_col1, #T_49ba9_row21_col0, #T_49ba9_row21_col1, #T_49ba9_row22_col0, #T_49ba9_row22_col1, #T_49ba9_row23_col0, #T_49ba9_row23_col1, #T_49ba9_row24_col0, #T_49ba9_row24_col1, #T_49ba9_row25_col0, #T_49ba9_row25_col1, #T_49ba9_row26_col0, #T_49ba9_row26_col1, #T_49ba9_row27_col0, #T_49ba9_row27_col1, #T_49ba9_row28_col0, #T_49ba9_row28_col1, #T_49ba9_row29_col0, #T_49ba9_row29_col1, #T_49ba9_row30_col0, #T_49ba9_row30_col1, #T_49ba9_row31_col0, #T_49ba9_row31_col1, #T_49ba9_row32_col0, #T_49ba9_row32_col1, #T_49ba9_row33_col0, #T_49ba9_row33_col1, #T_49ba9_row34_col0, #T_49ba9_row34_col1, #T_49ba9_row35_col0, #T_49ba9_row35_col1, #T_49ba9_row36_col0, #T_49ba9_row36_col1, #T_49ba9_row37_col0, #T_49ba9_row37_col1, #T_49ba9_row38_col0, #T_49ba9_row38_col1, #T_49ba9_row39_col0, #T_49ba9_row39_col1, #T_49ba9_row40_col0, #T_49ba9_row40_col1, #T_49ba9_row41_col0, #T_49ba9_row41_col1, #T_49ba9_row42_col0, #T_49ba9_row42_col1, #T_49ba9_row43_col0, #T_49ba9_row43_col1, #T_49ba9_row44_col0, #T_49ba9_row44_col1, #T_49ba9_row45_col0, #T_49ba9_row45_col1, #T_49ba9_row46_col0, #T_49ba9_row46_col1, #T_49ba9_row47_col0, #T_49ba9_row47_col1, #T_49ba9_row48_col0, #T_49ba9_row48_col1, #T_49ba9_row49_col0, #T_49ba9_row49_col1, #T_49ba9_row50_col0, #T_49ba9_row50_col1, #T_49ba9_row51_col0, #T_49ba9_row51_col1, #T_49ba9_row52_col0, #T_49ba9_row52_col1, #T_49ba9_row53_col0, #T_49ba9_row53_col1, #T_49ba9_row54_col0, #T_49ba9_row54_col1, #T_49ba9_row55_col0, #T_49ba9_row55_col1, #T_49ba9_row56_col0, #T_49ba9_row56_col1, #T_49ba9_row57_col0, #T_49ba9_row57_col1, #T_49ba9_row58_col0, #T_49ba9_row58_col1, #T_49ba9_row59_col0, #T_49ba9_row59_col1, #T_49ba9_row60_col0, #T_49ba9_row60_col1, #T_49ba9_row61_col0, #T_49ba9_row61_col1, #T_49ba9_row62_col0, #T_49ba9_row62_col1, #T_49ba9_row63_col0, #T_49ba9_row63_col1, #T_49ba9_row64_col0, #T_49ba9_row64_col1, #T_49ba9_row65_col0, #T_49ba9_row65_col1, #T_49ba9_row66_col0, #T_49ba9_row66_col1 {
+  text-align: center;
+}
+#T_49ba9_row0_col2, #T_49ba9_row0_col8, #T_49ba9_row0_col9, #T_49ba9_row0_col10, #T_49ba9_row1_col6, #T_49ba9_row2_col2, #T_49ba9_row2_col8, #T_49ba9_row2_col10, #T_49ba9_row3_col2, #T_49ba9_row3_col5, #T_49ba9_row3_col6, #T_49ba9_row3_col7, #T_49ba9_row4_col3, #T_49ba9_row4_col4, #T_49ba9_row4_col5, #T_49ba9_row4_col6, #T_49ba9_row4_col7, #T_49ba9_row4_col8, #T_49ba9_row5_col2, #T_49ba9_row5_col3, #T_49ba9_row5_col4, #T_49ba9_row5_col5, #T_49ba9_row5_col7, #T_49ba9_row5_col8, #T_49ba9_row5_col9, #T_49ba9_row5_col10, #T_49ba9_row5_col11, #T_49ba9_row5_col12, #T_49ba9_row6_col3, #T_49ba9_row6_col4, #T_49ba9_row6_col6, #T_49ba9_row6_col8, #T_49ba9_row6_col9, #T_49ba9_row7_col2, #T_49ba9_row7_col5, #T_49ba9_row7_col6, #T_49ba9_row7_col8, #T_49ba9_row7_col10, #T_49ba9_row8_col3, #T_49ba9_row8_col5, #T_49ba9_row8_col6, #T_49ba9_row8_col8, #T_49ba9_row8_col9, #T_49ba9_row9_col2, #T_49ba9_row9_col3, #T_49ba9_row9_col4, #T_49ba9_row9_col5, #T_49ba9_row9_col6, #T_49ba9_row9_col7, #T_49ba9_row9_col9, #T_49ba9_row9_col10, #T_49ba9_row10_col2, #T_49ba9_row10_col3, #T_49ba9_row10_col4, #T_49ba9_row10_col5, #T_49ba9_row10_col6, #T_49ba9_row10_col7, #T_49ba9_row10_col8, #T_49ba9_row10_col10, #T_49ba9_row11_col2, #T_49ba9_row11_col3, #T_49ba9_row11_col4, #T_49ba9_row11_col5, #T_49ba9_row11_col7, #T_49ba9_row11_col9, #T_49ba9_row11_col10, #T_49ba9_row12_col2, #T_49ba9_row12_col3, #T_49ba9_row12_col4, #T_49ba9_row12_col5, #T_49ba9_row12_col6, #T_49ba9_row12_col8, #T_49ba9_row12_col9, #T_49ba9_row13_col2, #T_49ba9_row14_col2, #T_49ba9_row14_col3, #T_49ba9_row14_col4, #T_49ba9_row14_col5, #T_49ba9_row14_col6, #T_49ba9_row14_col7, #T_49ba9_row14_col10, #T_49ba9_row15_col2, #T_49ba9_row15_col3, #T_49ba9_row15_col5, #T_49ba9_row15_col6, #T_49ba9_row15_col7, #T_49ba9_row16_col2, #T_49ba9_row16_col5, #T_49ba9_row16_col6, #T_49ba9_row16_col7, #T_49ba9_row17_col2, #T_49ba9_row17_col5, #T_49ba9_row17_col8, #T_49ba9_row18_col3, #T_49ba9_row18_col4, #T_49ba9_row18_col5, #T_49ba9_row18_col6, #T_49ba9_row18_col7, #T_49ba9_row18_col10, #T_49ba9_row19_col6, #T_49ba9_row20_col3, #T_49ba9_row20_col6, #T_49ba9_row20_col10, #T_49ba9_row21_col3, #T_49ba9_row21_col4, #T_49ba9_row21_col5, #T_49ba9_row21_col6, #T_49ba9_row21_col7, #T_49ba9_row22_col5, #T_49ba9_row22_col6, #T_49ba9_row22_col7, #T_49ba9_row22_col10, #T_49ba9_row23_col2, #T_49ba9_row23_col3, #T_49ba9_row23_col4, #T_49ba9_row23_col5, #T_49ba9_row23_col6, #T_49ba9_row23_col7, #T_49ba9_row23_col10, #T_49ba9_row24_col3, #T_49ba9_row24_col8, #T_49ba9_row24_col10, #T_49ba9_row25_col2, #T_49ba9_row25_col3, #T_49ba9_row25_col4, #T_49ba9_row25_col5, #T_49ba9_row25_col6, #T_49ba9_row25_col7, #T_49ba9_row25_col8, #T_49ba9_row25_col11, #T_49ba9_row26_col3, #T_49ba9_row26_col4, #T_49ba9_row26_col5, #T_49ba9_row26_col6, #T_49ba9_row26_col7, #T_49ba9_row26_col8, #T_49ba9_row27_col2, #T_49ba9_row27_col3, #T_49ba9_row27_col4, #T_49ba9_row27_col5, #T_49ba9_row27_col6, #T_49ba9_row27_col7, #T_49ba9_row27_col8, #T_49ba9_row27_col10, #T_49ba9_row28_col3, #T_49ba9_row28_col4, #T_49ba9_row28_col5, #T_49ba9_row28_col7, #T_49ba9_row28_col9, #T_49ba9_row28_col10, #T_49ba9_row29_col4, #T_49ba9_row29_col6, #T_49ba9_row29_col10, #T_49ba9_row31_col6, #T_49ba9_row31_col9, #T_49ba9_row32_col6, #T_49ba9_row32_col9, #T_49ba9_row32_col10, #T_49ba9_row33_col2, #T_49ba9_row33_col3, #T_49ba9_row33_col4, #T_49ba9_row33_col5, #T_49ba9_row33_col6, #T_49ba9_row33_col9, #T_49ba9_row33_col10, #T_49ba9_row34_col3, #T_49ba9_row34_col4, #T_49ba9_row34_col5, #T_49ba9_row34_col10, #T_49ba9_row35_col3, #T_49ba9_row35_col4, #T_49ba9_row35_col6, #T_49ba9_row35_col8, #T_49ba9_row35_col9, #T_49ba9_row35_col10, #T_49ba9_row36_col2, #T_49ba9_row36_col6, #T_49ba9_row37_col6, #T_49ba9_row37_col8, #T_49ba9_row38_col2, #T_49ba9_row38_col3, #T_49ba9_row38_col4, #T_49ba9_row38_col5, #T_49ba9_row38_col6, #T_49ba9_row38_col7, #T_49ba9_row38_col8, #T_49ba9_row39_col9, #T_49ba9_row39_col10, #T_49ba9_row40_col3, #T_49ba9_row40_col4, #T_49ba9_row40_col6, #T_49ba9_row40_col7, #T_49ba9_row40_col8, #T_49ba9_row40_col9, #T_49ba9_row40_col10, #T_49ba9_row41_col3, #T_49ba9_row41_col4, #T_49ba9_row41_col5, #T_49ba9_row41_col6, #T_49ba9_row41_col7, #T_49ba9_row42_col6, #T_49ba9_row42_col9, #T_49ba9_row42_col10, #T_49ba9_row43_col2, #T_49ba9_row43_col3, #T_49ba9_row43_col4, #T_49ba9_row43_col5, #T_49ba9_row43_col6, #T_49ba9_row44_col2, #T_49ba9_row44_col8, #T_49ba9_row44_col9, #T_49ba9_row45_col2, #T_49ba9_row45_col6, #T_49ba9_row46_col2, #T_49ba9_row46_col3, #T_49ba9_row46_col4, #T_49ba9_row46_col6, #T_49ba9_row46_col7, #T_49ba9_row46_col8, #T_49ba9_row46_col9, #T_49ba9_row46_col10, #T_49ba9_row47_col2, #T_49ba9_row47_col6, #T_49ba9_row47_col8, #T_49ba9_row48_col2, #T_49ba9_row48_col4, #T_49ba9_row48_col5, #T_49ba9_row48_col6, #T_49ba9_row48_col7, #T_49ba9_row48_col8, #T_49ba9_row48_col10, #T_49ba9_row49_col2, #T_49ba9_row49_col3, #T_49ba9_row49_col4, #T_49ba9_row49_col5, #T_49ba9_row49_col7, #T_49ba9_row49_col10, #T_49ba9_row49_col11, #T_49ba9_row50_col2, #T_49ba9_row50_col4, #T_49ba9_row50_col5, #T_49ba9_row50_col7, #T_49ba9_row50_col10, #T_49ba9_row51_col2, #T_49ba9_row51_col3, #T_49ba9_row51_col4, #T_49ba9_row51_col6, #T_49ba9_row51_col8, #T_49ba9_row51_col9, #T_49ba9_row51_col10, #T_49ba9_row51_col11, #T_49ba9_row51_col12, #T_49ba9_row52_col6, #T_49ba9_row52_col9, #T_49ba9_row52_col10, #T_49ba9_row53_col2, #T_49ba9_row53_col3, #T_49ba9_row53_col4, #T_49ba9_row53_col7, #T_49ba9_row53_col8, #T_49ba9_row53_col10, #T_49ba9_row54_col4, #T_49ba9_row54_col5, #T_49ba9_row54_col7, #T_49ba9_row54_col10, #T_49ba9_row55_col3, #T_49ba9_row55_col4, #T_49ba9_row55_col6, #T_49ba9_row55_col9, #T_49ba9_row56_col2, #T_49ba9_row56_col3, #T_49ba9_row56_col4, #T_49ba9_row56_col5, #T_49ba9_row56_col6, #T_49ba9_row56_col8, #T_49ba9_row56_col9, #T_49ba9_row56_col10, #T_49ba9_row56_col12, #T_49ba9_row57_col2, #T_49ba9_row57_col5, #T_49ba9_row57_col7, #T_49ba9_row57_col8, #T_49ba9_row57_col10, #T_49ba9_row58_col2, #T_49ba9_row58_col4, #T_49ba9_row58_col7, #T_49ba9_row58_col10, #T_49ba9_row59_col2, #T_49ba9_row59_col5, #T_49ba9_row59_col6, #T_49ba9_row59_col10, #T_49ba9_row60_col6, #T_49ba9_row60_col7, #T_49ba9_row60_col8, #T_49ba9_row60_col9, #T_49ba9_row60_col10, #T_49ba9_row60_col11, #T_49ba9_row60_col12, #T_49ba9_row61_col2, #T_49ba9_row61_col3, #T_49ba9_row61_col4, #T_49ba9_row61_col5, #T_49ba9_row61_col6, #T_49ba9_row61_col7, #T_49ba9_row61_col9, #T_49ba9_row61_col10, #T_49ba9_row61_col11, #T_49ba9_row61_col12, #T_49ba9_row62_col6, #T_49ba9_row62_col7, #T_49ba9_row62_col9, #T_49ba9_row62_col10, #T_49ba9_row63_col2, #T_49ba9_row63_col3, #T_49ba9_row63_col4, #T_49ba9_row63_col7, #T_49ba9_row63_col8, #T_49ba9_row64_col6, #T_49ba9_row64_col9, #T_49ba9_row64_col10, #T_49ba9_row64_col12, #T_49ba9_row65_col2, #T_49ba9_row65_col5, #T_49ba9_row65_col6, #T_49ba9_row65_col7, #T_49ba9_row65_col9, #T_49ba9_row65_col10, #T_49ba9_row65_col11, #T_49ba9_row65_col12, #T_49ba9_row66_col2, #T_49ba9_row66_col3, #T_49ba9_row66_col4, #T_49ba9_row66_col5, #T_49ba9_row66_col6, #T_49ba9_row66_col7, #T_49ba9_row66_col8, #T_49ba9_row66_col9, #T_49ba9_row66_col11, #T_49ba9_row66_col12 {
+  background-color: #8B1E1E;
+  color: white;
+  font-weight: bold;
+  text-align: center;
+}
+#T_49ba9_row0_col3, #T_49ba9_row0_col4, #T_49ba9_row0_col5, #T_49ba9_row0_col6, #T_49ba9_row0_col7, #T_49ba9_row0_col11, #T_49ba9_row0_col12, #T_49ba9_row1_col2, #T_49ba9_row1_col3, #T_49ba9_row1_col4, #T_49ba9_row1_col5, #T_49ba9_row1_col7, #T_49ba9_row1_col8, #T_49ba9_row1_col9, #T_49ba9_row1_col10, #T_49ba9_row1_col11, #T_49ba9_row1_col12, #T_49ba9_row2_col3, #T_49ba9_row2_col4, #T_49ba9_row2_col5, #T_49ba9_row2_col6, #T_49ba9_row2_col7, #T_49ba9_row2_col9, #T_49ba9_row2_col11, #T_49ba9_row2_col12, #T_49ba9_row3_col3, #T_49ba9_row3_col4, #T_49ba9_row3_col8, #T_49ba9_row3_col9, #T_49ba9_row3_col10, #T_49ba9_row3_col11, #T_49ba9_row3_col12, #T_49ba9_row4_col2, #T_49ba9_row4_col9, #T_49ba9_row4_col10, #T_49ba9_row4_col11, #T_49ba9_row4_col12, #T_49ba9_row5_col6, #T_49ba9_row6_col2, #T_49ba9_row6_col5, #T_49ba9_row6_col7, #T_49ba9_row6_col10, #T_49ba9_row6_col11, #T_49ba9_row6_col12, #T_49ba9_row7_col3, #T_49ba9_row7_col4, #T_49ba9_row7_col7, #T_49ba9_row7_col9, #T_49ba9_row7_col11, #T_49ba9_row7_col12, #T_49ba9_row8_col2, #T_49ba9_row8_col4, #T_49ba9_row8_col7, #T_49ba9_row8_col10, #T_49ba9_row8_col11, #T_49ba9_row8_col12, #T_49ba9_row9_col8, #T_49ba9_row9_col11, #T_49ba9_row9_col12, #T_49ba9_row10_col9, #T_49ba9_row10_col11, #T_49ba9_row10_col12, #T_49ba9_row11_col6, #T_49ba9_row11_col8, #T_49ba9_row11_col11, #T_49ba9_row11_col12, #T_49ba9_row12_col7, #T_49ba9_row12_col10, #T_49ba9_row12_col11, #T_49ba9_row12_col12, #T_49ba9_row13_col3, #T_49ba9_row13_col4, #T_49ba9_row13_col5, #T_49ba9_row13_col6, #T_49ba9_row13_col7, #T_49ba9_row13_col8, #T_49ba9_row13_col9, #T_49ba9_row13_col10, #T_49ba9_row13_col11, #T_49ba9_row13_col12, #T_49ba9_row14_col8, #T_49ba9_row14_col9, #T_49ba9_row14_col11, #T_49ba9_row14_col12, #T_49ba9_row15_col4, #T_49ba9_row15_col8, #T_49ba9_row15_col9, #T_49ba9_row15_col10, #T_49ba9_row15_col11, #T_49ba9_row15_col12, #T_49ba9_row16_col3, #T_49ba9_row16_col4, #T_49ba9_row16_col8, #T_49ba9_row16_col9, #T_49ba9_row16_col10, #T_49ba9_row16_col11, #T_49ba9_row16_col12, #T_49ba9_row17_col3, #T_49ba9_row17_col4, #T_49ba9_row17_col6, #T_49ba9_row17_col7, #T_49ba9_row17_col9, #T_49ba9_row17_col10, #T_49ba9_row17_col11, #T_49ba9_row17_col12, #T_49ba9_row18_col2, #T_49ba9_row18_col8, #T_49ba9_row18_col9, #T_49ba9_row18_col11, #T_49ba9_row18_col12, #T_49ba9_row19_col2, #T_49ba9_row19_col3, #T_49ba9_row19_col4, #T_49ba9_row19_col5, #T_49ba9_row19_col7, #T_49ba9_row19_col8, #T_49ba9_row19_col9, #T_49ba9_row19_col10, #T_49ba9_row19_col11, #T_49ba9_row19_col12, #T_49ba9_row20_col2, #T_49ba9_row20_col4, #T_49ba9_row20_col5, #T_49ba9_row20_col7, #T_49ba9_row20_col8, #T_49ba9_row20_col9, #T_49ba9_row20_col11, #T_49ba9_row20_col12, #T_49ba9_row21_col2, #T_49ba9_row21_col8, #T_49ba9_row21_col9, #T_49ba9_row21_col10, #T_49ba9_row21_col11, #T_49ba9_row21_col12, #T_49ba9_row22_col2, #T_49ba9_row22_col3, #T_49ba9_row22_col4, #T_49ba9_row22_col8, #T_49ba9_row22_col9, #T_49ba9_row22_col11, #T_49ba9_row22_col12, #T_49ba9_row23_col8, #T_49ba9_row23_col9, #T_49ba9_row23_col11, #T_49ba9_row23_col12, #T_49ba9_row24_col2, #T_49ba9_row24_col4, #T_49ba9_row24_col5, #T_49ba9_row24_col6, #T_49ba9_row24_col7, #T_49ba9_row24_col9, #T_49ba9_row24_col11, #T_49ba9_row24_col12, #T_49ba9_row25_col9, #T_49ba9_row25_col10, #T_49ba9_row25_col12, #T_49ba9_row26_col2, #T_49ba9_row26_col9, #T_49ba9_row26_col10, #T_49ba9_row26_col11, #T_49ba9_row26_col12, #T_49ba9_row27_col9, #T_49ba9_row27_col11, #T_49ba9_row27_col12, #T_49ba9_row28_col2, #T_49ba9_row28_col6, #T_49ba9_row28_col8, #T_49ba9_row28_col11, #T_49ba9_row28_col12, #T_49ba9_row29_col2, #T_49ba9_row29_col3, #T_49ba9_row29_col5, #T_49ba9_row29_col7, #T_49ba9_row29_col8, #T_49ba9_row29_col9, #T_49ba9_row29_col11, #T_49ba9_row29_col12, #T_49ba9_row30_col2, #T_49ba9_row30_col3, #T_49ba9_row30_col4, #T_49ba9_row30_col5, #T_49ba9_row30_col6, #T_49ba9_row30_col7, #T_49ba9_row30_col8, #T_49ba9_row30_col9, #T_49ba9_row30_col10, #T_49ba9_row30_col11, #T_49ba9_row30_col12, #T_49ba9_row31_col2, #T_49ba9_row31_col3, #T_49ba9_row31_col4, #T_49ba9_row31_col5, #T_49ba9_row31_col7, #T_49ba9_row31_col8, #T_49ba9_row31_col10, #T_49ba9_row31_col11, #T_49ba9_row31_col12, #T_49ba9_row32_col2, #T_49ba9_row32_col3, #T_49ba9_row32_col4, #T_49ba9_row32_col5, #T_49ba9_row32_col7, #T_49ba9_row32_col8, #T_49ba9_row32_col11, #T_49ba9_row32_col12, #T_49ba9_row33_col7, #T_49ba9_row33_col8, #T_49ba9_row33_col11, #T_49ba9_row33_col12, #T_49ba9_row34_col2, #T_49ba9_row34_col6, #T_49ba9_row34_col7, #T_49ba9_row34_col8, #T_49ba9_row34_col9, #T_49ba9_row34_col11, #T_49ba9_row34_col12, #T_49ba9_row35_col2, #T_49ba9_row35_col5, #T_49ba9_row35_col7, #T_49ba9_row35_col11, #T_49ba9_row35_col12, #T_49ba9_row36_col3, #T_49ba9_row36_col4, #T_49ba9_row36_col5, #T_49ba9_row36_col7, #T_49ba9_row36_col8, #T_49ba9_row36_col9, #T_49ba9_row36_col10, #T_49ba9_row36_col11, #T_49ba9_row36_col12, #T_49ba9_row37_col2, #T_49ba9_row37_col3, #T_49ba9_row37_col4, #T_49ba9_row37_col5, #T_49ba9_row37_col7, #T_49ba9_row37_col9, #T_49ba9_row37_col10, #T_49ba9_row37_col11, #T_49ba9_row37_col12, #T_49ba9_row38_col9, #T_49ba9_row38_col10, #T_49ba9_row38_col11, #T_49ba9_row38_col12, #T_49ba9_row39_col2, #T_49ba9_row39_col3, #T_49ba9_row39_col4, #T_49ba9_row39_col5, #T_49ba9_row39_col6, #T_49ba9_row39_col7, #T_49ba9_row39_col8, #T_49ba9_row39_col11, #T_49ba9_row39_col12, #T_49ba9_row40_col2, #T_49ba9_row40_col5, #T_49ba9_row40_col11, #T_49ba9_row40_col12, #T_49ba9_row41_col2, #T_49ba9_row41_col8, #T_49ba9_row41_col9, #T_49ba9_row41_col10, #T_49ba9_row41_col11, #T_49ba9_row41_col12, #T_49ba9_row42_col2, #T_49ba9_row42_col3, #T_49ba9_row42_col4, #T_49ba9_row42_col5, #T_49ba9_row42_col7, #T_49ba9_row42_col8, #T_49ba9_row42_col11, #T_49ba9_row42_col12, #T_49ba9_row43_col7, #T_49ba9_row43_col8, #T_49ba9_row43_col9, #T_49ba9_row43_col10, #T_49ba9_row43_col11, #T_49ba9_row43_col12, #T_49ba9_row44_col3, #T_49ba9_row44_col4, #T_49ba9_row44_col5, #T_49ba9_row44_col6, #T_49ba9_row44_col7, #T_49ba9_row44_col10, #T_49ba9_row44_col11, #T_49ba9_row44_col12, #T_49ba9_row45_col3, #T_49ba9_row45_col4, #T_49ba9_row45_col5, #T_49ba9_row45_col7, #T_49ba9_row45_col8, #T_49ba9_row45_col9, #T_49ba9_row45_col10, #T_49ba9_row45_col11, #T_49ba9_row45_col12, #T_49ba9_row46_col5, #T_49ba9_row46_col11, #T_49ba9_row46_col12, #T_49ba9_row47_col3, #T_49ba9_row47_col4, #T_49ba9_row47_col5, #T_49ba9_row47_col7, #T_49ba9_row47_col9, #T_49ba9_row47_col10, #T_49ba9_row47_col11, #T_49ba9_row47_col12, #T_49ba9_row48_col3, #T_49ba9_row48_col9, #T_49ba9_row48_col11, #T_49ba9_row48_col12, #T_49ba9_row49_col6, #T_49ba9_row49_col8, #T_49ba9_row49_col9, #T_49ba9_row49_col12, #T_49ba9_row50_col3, #T_49ba9_row50_col6, #T_49ba9_row50_col8, #T_49ba9_row50_col9, #T_49ba9_row50_col11, #T_49ba9_row50_col12, #T_49ba9_row51_col5, #T_49ba9_row51_col7, #T_49ba9_row52_col2, #T_49ba9_row52_col3, #T_49ba9_row52_col4, #T_49ba9_row52_col5, #T_49ba9_row52_col7, #T_49ba9_row52_col8, #T_49ba9_row52_col11, #T_49ba9_row52_col12, #T_49ba9_row53_col5, #T_49ba9_row53_col6, #T_49ba9_row53_col9, #T_49ba9_row53_col11, #T_49ba9_row53_col12, #T_49ba9_row54_col2, #T_49ba9_row54_col3, #T_49ba9_row54_col6, #T_49ba9_row54_col8, #T_49ba9_row54_col9, #T_49ba9_row54_col11, #T_49ba9_row54_col12, #T_49ba9_row55_col2, #T_49ba9_row55_col5, #T_49ba9_row55_col7, #T_49ba9_row55_col8, #T_49ba9_row55_col10, #T_49ba9_row55_col11, #T_49ba9_row55_col12, #T_49ba9_row56_col7, #T_49ba9_row56_col11, #T_49ba9_row57_col3, #T_49ba9_row57_col4, #T_49ba9_row57_col6, #T_49ba9_row57_col9, #T_49ba9_row57_col11, #T_49ba9_row57_col12, #T_49ba9_row58_col3, #T_49ba9_row58_col5, #T_49ba9_row58_col6, #T_49ba9_row58_col8, #T_49ba9_row58_col9, #T_49ba9_row58_col11, #T_49ba9_row58_col12, #T_49ba9_row59_col3, #T_49ba9_row59_col4, #T_49ba9_row59_col7, #T_49ba9_row59_col8, #T_49ba9_row59_col9, #T_49ba9_row59_col11, #T_49ba9_row59_col12, #T_49ba9_row60_col2, #T_49ba9_row60_col3, #T_49ba9_row60_col4, #T_49ba9_row60_col5, #T_49ba9_row61_col8, #T_49ba9_row62_col2, #T_49ba9_row62_col3, #T_49ba9_row62_col4, #T_49ba9_row62_col5, #T_49ba9_row62_col8, #T_49ba9_row62_col11, #T_49ba9_row62_col12, #T_49ba9_row63_col5, #T_49ba9_row63_col6, #T_49ba9_row63_col9, #T_49ba9_row63_col10, #T_49ba9_row63_col11, #T_49ba9_row63_col12, #T_49ba9_row64_col2, #T_49ba9_row64_col3, #T_49ba9_row64_col4, #T_49ba9_row64_col5, #T_49ba9_row64_col7, #T_49ba9_row64_col8, #T_49ba9_row64_col11, #T_49ba9_row65_col3, #T_49ba9_row65_col4, #T_49ba9_row65_col8, #T_49ba9_row66_col10 {
+  background-color: #1B5E20;
+  color: white;
+  font-weight: bold;
+  text-align: center;
+}
+#T_49ba9_row67_col0, #T_49ba9_row67_col1, #T_49ba9_row67_col2, #T_49ba9_row67_col3, #T_49ba9_row67_col4, #T_49ba9_row67_col5, #T_49ba9_row67_col6, #T_49ba9_row67_col7, #T_49ba9_row67_col8, #T_49ba9_row67_col9, #T_49ba9_row67_col10, #T_49ba9_row67_col11, #T_49ba9_row67_col12 {
+  text-align: center;
+  font-weight: bold;
+}
+</style>
+<table id="T_49ba9">
+  <thead>
+    <tr>
+      <th id="T_49ba9_level0_col0" class="col_heading level0 col0" >Date</th>
+      <th id="T_49ba9_level0_col1" class="col_heading level0 col1" >True answer</th>
+      <th id="T_49ba9_level0_col2" class="col_heading level0 col2" >TF-IDF + LR prediction</th>
+      <th id="T_49ba9_level0_col3" class="col_heading level0 col3" >MiniLM + LR prediction</th>
+      <th id="T_49ba9_level0_col4" class="col_heading level0 col4" >MiniLM +  MLP prediction</th>
+      <th id="T_49ba9_level0_col5" class="col_heading level0 col5" >DistilBERT Headline prediction</th>
+      <th id="T_49ba9_level0_col6" class="col_heading level0 col6" >DistilBERT Concat prediction</th>
+      <th id="T_49ba9_level0_col7" class="col_heading level0 col7" >DistilBERT Shared prediction</th>
+      <th id="T_49ba9_level0_col8" class="col_heading level0 col8" >Llama QLoRA prediction</th>
+      <th id="T_49ba9_level0_col9" class="col_heading level0 col9" >Claude Haiku 4.5 prediction</th>
+      <th id="T_49ba9_level0_col10" class="col_heading level0 col10" >GPT-5 Nano prediction</th>
+      <th id="T_49ba9_level0_col11" class="col_heading level0 col11" >Claude Fable 5.1 prediction</th>
+      <th id="T_49ba9_level0_col12" class="col_heading level0 col12" >GPT-6 Astra prediction</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td id="T_49ba9_row0_col0" class="data row0 col0" >2019-11-23</td>
+      <td id="T_49ba9_row0_col1" class="data row0 col1" >0</td>
+      <td id="T_49ba9_row0_col2" class="data row0 col2" >3</td>
+      <td id="T_49ba9_row0_col3" class="data row0 col3" >0</td>
+      <td id="T_49ba9_row0_col4" class="data row0 col4" >0</td>
+      <td id="T_49ba9_row0_col5" class="data row0 col5" >0</td>
+      <td id="T_49ba9_row0_col6" class="data row0 col6" >0</td>
+      <td id="T_49ba9_row0_col7" class="data row0 col7" >0</td>
+      <td id="T_49ba9_row0_col8" class="data row0 col8" >1</td>
+      <td id="T_49ba9_row0_col9" class="data row0 col9" >1</td>
+      <td id="T_49ba9_row0_col10" class="data row0 col10" >1</td>
+      <td id="T_49ba9_row0_col11" class="data row0 col11" >0</td>
+      <td id="T_49ba9_row0_col12" class="data row0 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row1_col0" class="data row1 col0" >2020-01-18</td>
+      <td id="T_49ba9_row1_col1" class="data row1 col1" >3</td>
+      <td id="T_49ba9_row1_col2" class="data row1 col2" >3</td>
+      <td id="T_49ba9_row1_col3" class="data row1 col3" >3</td>
+      <td id="T_49ba9_row1_col4" class="data row1 col4" >3</td>
+      <td id="T_49ba9_row1_col5" class="data row1 col5" >3</td>
+      <td id="T_49ba9_row1_col6" class="data row1 col6" >0</td>
+      <td id="T_49ba9_row1_col7" class="data row1 col7" >3</td>
+      <td id="T_49ba9_row1_col8" class="data row1 col8" >3</td>
+      <td id="T_49ba9_row1_col9" class="data row1 col9" >3</td>
+      <td id="T_49ba9_row1_col10" class="data row1 col10" >3</td>
+      <td id="T_49ba9_row1_col11" class="data row1 col11" >3</td>
+      <td id="T_49ba9_row1_col12" class="data row1 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row2_col0" class="data row2 col0" >2020-02-22</td>
+      <td id="T_49ba9_row2_col1" class="data row2 col1" >0</td>
+      <td id="T_49ba9_row2_col2" class="data row2 col2" >2</td>
+      <td id="T_49ba9_row2_col3" class="data row2 col3" >0</td>
+      <td id="T_49ba9_row2_col4" class="data row2 col4" >0</td>
+      <td id="T_49ba9_row2_col5" class="data row2 col5" >0</td>
+      <td id="T_49ba9_row2_col6" class="data row2 col6" >0</td>
+      <td id="T_49ba9_row2_col7" class="data row2 col7" >0</td>
+      <td id="T_49ba9_row2_col8" class="data row2 col8" >3</td>
+      <td id="T_49ba9_row2_col9" class="data row2 col9" >0</td>
+      <td id="T_49ba9_row2_col10" class="data row2 col10" >2</td>
+      <td id="T_49ba9_row2_col11" class="data row2 col11" >0</td>
+      <td id="T_49ba9_row2_col12" class="data row2 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row3_col0" class="data row3 col0" >2020-03-28</td>
+      <td id="T_49ba9_row3_col1" class="data row3 col1" >1</td>
+      <td id="T_49ba9_row3_col2" class="data row3 col2" >2</td>
+      <td id="T_49ba9_row3_col3" class="data row3 col3" >1</td>
+      <td id="T_49ba9_row3_col4" class="data row3 col4" >1</td>
+      <td id="T_49ba9_row3_col5" class="data row3 col5" >3</td>
+      <td id="T_49ba9_row3_col6" class="data row3 col6" >0</td>
+      <td id="T_49ba9_row3_col7" class="data row3 col7" >3</td>
+      <td id="T_49ba9_row3_col8" class="data row3 col8" >1</td>
+      <td id="T_49ba9_row3_col9" class="data row3 col9" >1</td>
+      <td id="T_49ba9_row3_col10" class="data row3 col10" >1</td>
+      <td id="T_49ba9_row3_col11" class="data row3 col11" >1</td>
+      <td id="T_49ba9_row3_col12" class="data row3 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row4_col0" class="data row4 col0" >2020-05-09</td>
+      <td id="T_49ba9_row4_col1" class="data row4 col1" >1</td>
+      <td id="T_49ba9_row4_col2" class="data row4 col2" >1</td>
+      <td id="T_49ba9_row4_col3" class="data row4 col3" >2</td>
+      <td id="T_49ba9_row4_col4" class="data row4 col4" >2</td>
+      <td id="T_49ba9_row4_col5" class="data row4 col5" >2</td>
+      <td id="T_49ba9_row4_col6" class="data row4 col6" >0</td>
+      <td id="T_49ba9_row4_col7" class="data row4 col7" >2</td>
+      <td id="T_49ba9_row4_col8" class="data row4 col8" >2</td>
+      <td id="T_49ba9_row4_col9" class="data row4 col9" >1</td>
+      <td id="T_49ba9_row4_col10" class="data row4 col10" >1</td>
+      <td id="T_49ba9_row4_col11" class="data row4 col11" >1</td>
+      <td id="T_49ba9_row4_col12" class="data row4 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row5_col0" class="data row5 col0" >2020-06-13</td>
+      <td id="T_49ba9_row5_col1" class="data row5 col1" >0</td>
+      <td id="T_49ba9_row5_col2" class="data row5 col2" >1</td>
+      <td id="T_49ba9_row5_col3" class="data row5 col3" >1</td>
+      <td id="T_49ba9_row5_col4" class="data row5 col4" >1</td>
+      <td id="T_49ba9_row5_col5" class="data row5 col5" >1</td>
+      <td id="T_49ba9_row5_col6" class="data row5 col6" >0</td>
+      <td id="T_49ba9_row5_col7" class="data row5 col7" >1</td>
+      <td id="T_49ba9_row5_col8" class="data row5 col8" >1</td>
+      <td id="T_49ba9_row5_col9" class="data row5 col9" >1</td>
+      <td id="T_49ba9_row5_col10" class="data row5 col10" >2</td>
+      <td id="T_49ba9_row5_col11" class="data row5 col11" >3</td>
+      <td id="T_49ba9_row5_col12" class="data row5 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row6_col0" class="data row6 col0" >2020-07-25</td>
+      <td id="T_49ba9_row6_col1" class="data row6 col1" >1</td>
+      <td id="T_49ba9_row6_col2" class="data row6 col2" >1</td>
+      <td id="T_49ba9_row6_col3" class="data row6 col3" >2</td>
+      <td id="T_49ba9_row6_col4" class="data row6 col4" >2</td>
+      <td id="T_49ba9_row6_col5" class="data row6 col5" >1</td>
+      <td id="T_49ba9_row6_col6" class="data row6 col6" >0</td>
+      <td id="T_49ba9_row6_col7" class="data row6 col7" >1</td>
+      <td id="T_49ba9_row6_col8" class="data row6 col8" >2</td>
+      <td id="T_49ba9_row6_col9" class="data row6 col9" >0</td>
+      <td id="T_49ba9_row6_col10" class="data row6 col10" >1</td>
+      <td id="T_49ba9_row6_col11" class="data row6 col11" >1</td>
+      <td id="T_49ba9_row6_col12" class="data row6 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row7_col0" class="data row7 col0" >2020-08-29</td>
+      <td id="T_49ba9_row7_col1" class="data row7 col1" >2</td>
+      <td id="T_49ba9_row7_col2" class="data row7 col2" >3</td>
+      <td id="T_49ba9_row7_col3" class="data row7 col3" >2</td>
+      <td id="T_49ba9_row7_col4" class="data row7 col4" >2</td>
+      <td id="T_49ba9_row7_col5" class="data row7 col5" >3</td>
+      <td id="T_49ba9_row7_col6" class="data row7 col6" >3</td>
+      <td id="T_49ba9_row7_col7" class="data row7 col7" >2</td>
+      <td id="T_49ba9_row7_col8" class="data row7 col8" >0</td>
+      <td id="T_49ba9_row7_col9" class="data row7 col9" >2</td>
+      <td id="T_49ba9_row7_col10" class="data row7 col10" >1</td>
+      <td id="T_49ba9_row7_col11" class="data row7 col11" >2</td>
+      <td id="T_49ba9_row7_col12" class="data row7 col12" >2</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row8_col0" class="data row8 col0" >2020-10-03</td>
+      <td id="T_49ba9_row8_col1" class="data row8 col1" >3</td>
+      <td id="T_49ba9_row8_col2" class="data row8 col2" >3</td>
+      <td id="T_49ba9_row8_col3" class="data row8 col3" >2</td>
+      <td id="T_49ba9_row8_col4" class="data row8 col4" >3</td>
+      <td id="T_49ba9_row8_col5" class="data row8 col5" >0</td>
+      <td id="T_49ba9_row8_col6" class="data row8 col6" >0</td>
+      <td id="T_49ba9_row8_col7" class="data row8 col7" >3</td>
+      <td id="T_49ba9_row8_col8" class="data row8 col8" >1</td>
+      <td id="T_49ba9_row8_col9" class="data row8 col9" >1</td>
+      <td id="T_49ba9_row8_col10" class="data row8 col10" >3</td>
+      <td id="T_49ba9_row8_col11" class="data row8 col11" >3</td>
+      <td id="T_49ba9_row8_col12" class="data row8 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row9_col0" class="data row9 col0" >2020-11-05</td>
+      <td id="T_49ba9_row9_col1" class="data row9 col1" >1</td>
+      <td id="T_49ba9_row9_col2" class="data row9 col2" >3</td>
+      <td id="T_49ba9_row9_col3" class="data row9 col3" >2</td>
+      <td id="T_49ba9_row9_col4" class="data row9 col4" >2</td>
+      <td id="T_49ba9_row9_col5" class="data row9 col5" >3</td>
+      <td id="T_49ba9_row9_col6" class="data row9 col6" >0</td>
+      <td id="T_49ba9_row9_col7" class="data row9 col7" >3</td>
+      <td id="T_49ba9_row9_col8" class="data row9 col8" >1</td>
+      <td id="T_49ba9_row9_col9" class="data row9 col9" >3</td>
+      <td id="T_49ba9_row9_col10" class="data row9 col10" >3</td>
+      <td id="T_49ba9_row9_col11" class="data row9 col11" >1</td>
+      <td id="T_49ba9_row9_col12" class="data row9 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row10_col0" class="data row10 col0" >2020-12-17</td>
+      <td id="T_49ba9_row10_col1" class="data row10 col1" >2</td>
+      <td id="T_49ba9_row10_col2" class="data row10 col2" >0</td>
+      <td id="T_49ba9_row10_col3" class="data row10 col3" >0</td>
+      <td id="T_49ba9_row10_col4" class="data row10 col4" >0</td>
+      <td id="T_49ba9_row10_col5" class="data row10 col5" >0</td>
+      <td id="T_49ba9_row10_col6" class="data row10 col6" >0</td>
+      <td id="T_49ba9_row10_col7" class="data row10 col7" >0</td>
+      <td id="T_49ba9_row10_col8" class="data row10 col8" >0</td>
+      <td id="T_49ba9_row10_col9" class="data row10 col9" >2</td>
+      <td id="T_49ba9_row10_col10" class="data row10 col10" >0</td>
+      <td id="T_49ba9_row10_col11" class="data row10 col11" >2</td>
+      <td id="T_49ba9_row10_col12" class="data row10 col12" >2</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row11_col0" class="data row11 col0" >2021-02-04</td>
+      <td id="T_49ba9_row11_col1" class="data row11 col1" >0</td>
+      <td id="T_49ba9_row11_col2" class="data row11 col2" >2</td>
+      <td id="T_49ba9_row11_col3" class="data row11 col3" >3</td>
+      <td id="T_49ba9_row11_col4" class="data row11 col4" >3</td>
+      <td id="T_49ba9_row11_col5" class="data row11 col5" >3</td>
+      <td id="T_49ba9_row11_col6" class="data row11 col6" >0</td>
+      <td id="T_49ba9_row11_col7" class="data row11 col7" >3</td>
+      <td id="T_49ba9_row11_col8" class="data row11 col8" >0</td>
+      <td id="T_49ba9_row11_col9" class="data row11 col9" >2</td>
+      <td id="T_49ba9_row11_col10" class="data row11 col10" >2</td>
+      <td id="T_49ba9_row11_col11" class="data row11 col11" >0</td>
+      <td id="T_49ba9_row11_col12" class="data row11 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row12_col0" class="data row12 col0" >2021-03-11</td>
+      <td id="T_49ba9_row12_col1" class="data row12 col1" >1</td>
+      <td id="T_49ba9_row12_col2" class="data row12 col2" >3</td>
+      <td id="T_49ba9_row12_col3" class="data row12 col3" >3</td>
+      <td id="T_49ba9_row12_col4" class="data row12 col4" >3</td>
+      <td id="T_49ba9_row12_col5" class="data row12 col5" >2</td>
+      <td id="T_49ba9_row12_col6" class="data row12 col6" >0</td>
+      <td id="T_49ba9_row12_col7" class="data row12 col7" >1</td>
+      <td id="T_49ba9_row12_col8" class="data row12 col8" >3</td>
+      <td id="T_49ba9_row12_col9" class="data row12 col9" >0</td>
+      <td id="T_49ba9_row12_col10" class="data row12 col10" >1</td>
+      <td id="T_49ba9_row12_col11" class="data row12 col11" >1</td>
+      <td id="T_49ba9_row12_col12" class="data row12 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row13_col0" class="data row13 col0" >2021-04-15</td>
+      <td id="T_49ba9_row13_col1" class="data row13 col1" >3</td>
+      <td id="T_49ba9_row13_col2" class="data row13 col2" >0</td>
+      <td id="T_49ba9_row13_col3" class="data row13 col3" >3</td>
+      <td id="T_49ba9_row13_col4" class="data row13 col4" >3</td>
+      <td id="T_49ba9_row13_col5" class="data row13 col5" >3</td>
+      <td id="T_49ba9_row13_col6" class="data row13 col6" >3</td>
+      <td id="T_49ba9_row13_col7" class="data row13 col7" >3</td>
+      <td id="T_49ba9_row13_col8" class="data row13 col8" >3</td>
+      <td id="T_49ba9_row13_col9" class="data row13 col9" >3</td>
+      <td id="T_49ba9_row13_col10" class="data row13 col10" >3</td>
+      <td id="T_49ba9_row13_col11" class="data row13 col11" >3</td>
+      <td id="T_49ba9_row13_col12" class="data row13 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row14_col0" class="data row14 col0" >2021-05-20</td>
+      <td id="T_49ba9_row14_col1" class="data row14 col1" >1</td>
+      <td id="T_49ba9_row14_col2" class="data row14 col2" >3</td>
+      <td id="T_49ba9_row14_col3" class="data row14 col3" >0</td>
+      <td id="T_49ba9_row14_col4" class="data row14 col4" >0</td>
+      <td id="T_49ba9_row14_col5" class="data row14 col5" >0</td>
+      <td id="T_49ba9_row14_col6" class="data row14 col6" >0</td>
+      <td id="T_49ba9_row14_col7" class="data row14 col7" >0</td>
+      <td id="T_49ba9_row14_col8" class="data row14 col8" >1</td>
+      <td id="T_49ba9_row14_col9" class="data row14 col9" >1</td>
+      <td id="T_49ba9_row14_col10" class="data row14 col10" >2</td>
+      <td id="T_49ba9_row14_col11" class="data row14 col11" >1</td>
+      <td id="T_49ba9_row14_col12" class="data row14 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row15_col0" class="data row15 col0" >2021-06-24</td>
+      <td id="T_49ba9_row15_col1" class="data row15 col1" >1</td>
+      <td id="T_49ba9_row15_col2" class="data row15 col2" >0</td>
+      <td id="T_49ba9_row15_col3" class="data row15 col3" >0</td>
+      <td id="T_49ba9_row15_col4" class="data row15 col4" >1</td>
+      <td id="T_49ba9_row15_col5" class="data row15 col5" >0</td>
+      <td id="T_49ba9_row15_col6" class="data row15 col6" >0</td>
+      <td id="T_49ba9_row15_col7" class="data row15 col7" >0</td>
+      <td id="T_49ba9_row15_col8" class="data row15 col8" >1</td>
+      <td id="T_49ba9_row15_col9" class="data row15 col9" >1</td>
+      <td id="T_49ba9_row15_col10" class="data row15 col10" >1</td>
+      <td id="T_49ba9_row15_col11" class="data row15 col11" >1</td>
+      <td id="T_49ba9_row15_col12" class="data row15 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row16_col0" class="data row16 col0" >2021-07-29</td>
+      <td id="T_49ba9_row16_col1" class="data row16 col1" >3</td>
+      <td id="T_49ba9_row16_col2" class="data row16 col2" >2</td>
+      <td id="T_49ba9_row16_col3" class="data row16 col3" >3</td>
+      <td id="T_49ba9_row16_col4" class="data row16 col4" >3</td>
+      <td id="T_49ba9_row16_col5" class="data row16 col5" >0</td>
+      <td id="T_49ba9_row16_col6" class="data row16 col6" >0</td>
+      <td id="T_49ba9_row16_col7" class="data row16 col7" >0</td>
+      <td id="T_49ba9_row16_col8" class="data row16 col8" >3</td>
+      <td id="T_49ba9_row16_col9" class="data row16 col9" >3</td>
+      <td id="T_49ba9_row16_col10" class="data row16 col10" >3</td>
+      <td id="T_49ba9_row16_col11" class="data row16 col11" >3</td>
+      <td id="T_49ba9_row16_col12" class="data row16 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row17_col0" class="data row17 col0" >2021-09-02</td>
+      <td id="T_49ba9_row17_col1" class="data row17 col1" >0</td>
+      <td id="T_49ba9_row17_col2" class="data row17 col2" >1</td>
+      <td id="T_49ba9_row17_col3" class="data row17 col3" >0</td>
+      <td id="T_49ba9_row17_col4" class="data row17 col4" >0</td>
+      <td id="T_49ba9_row17_col5" class="data row17 col5" >1</td>
+      <td id="T_49ba9_row17_col6" class="data row17 col6" >0</td>
+      <td id="T_49ba9_row17_col7" class="data row17 col7" >0</td>
+      <td id="T_49ba9_row17_col8" class="data row17 col8" >1</td>
+      <td id="T_49ba9_row17_col9" class="data row17 col9" >0</td>
+      <td id="T_49ba9_row17_col10" class="data row17 col10" >0</td>
+      <td id="T_49ba9_row17_col11" class="data row17 col11" >0</td>
+      <td id="T_49ba9_row17_col12" class="data row17 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row18_col0" class="data row18 col0" >2021-10-07</td>
+      <td id="T_49ba9_row18_col1" class="data row18 col1" >2</td>
+      <td id="T_49ba9_row18_col2" class="data row18 col2" >2</td>
+      <td id="T_49ba9_row18_col3" class="data row18 col3" >1</td>
+      <td id="T_49ba9_row18_col4" class="data row18 col4" >1</td>
+      <td id="T_49ba9_row18_col5" class="data row18 col5" >0</td>
+      <td id="T_49ba9_row18_col6" class="data row18 col6" >3</td>
+      <td id="T_49ba9_row18_col7" class="data row18 col7" >3</td>
+      <td id="T_49ba9_row18_col8" class="data row18 col8" >2</td>
+      <td id="T_49ba9_row18_col9" class="data row18 col9" >2</td>
+      <td id="T_49ba9_row18_col10" class="data row18 col10" >0</td>
+      <td id="T_49ba9_row18_col11" class="data row18 col11" >2</td>
+      <td id="T_49ba9_row18_col12" class="data row18 col12" >2</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row19_col0" class="data row19 col0" >2021-11-11</td>
+      <td id="T_49ba9_row19_col1" class="data row19 col1" >1</td>
+      <td id="T_49ba9_row19_col2" class="data row19 col2" >1</td>
+      <td id="T_49ba9_row19_col3" class="data row19 col3" >1</td>
+      <td id="T_49ba9_row19_col4" class="data row19 col4" >1</td>
+      <td id="T_49ba9_row19_col5" class="data row19 col5" >1</td>
+      <td id="T_49ba9_row19_col6" class="data row19 col6" >0</td>
+      <td id="T_49ba9_row19_col7" class="data row19 col7" >1</td>
+      <td id="T_49ba9_row19_col8" class="data row19 col8" >1</td>
+      <td id="T_49ba9_row19_col9" class="data row19 col9" >1</td>
+      <td id="T_49ba9_row19_col10" class="data row19 col10" >1</td>
+      <td id="T_49ba9_row19_col11" class="data row19 col11" >1</td>
+      <td id="T_49ba9_row19_col12" class="data row19 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row20_col0" class="data row20 col0" >2021-12-23</td>
+      <td id="T_49ba9_row20_col1" class="data row20 col1" >3</td>
+      <td id="T_49ba9_row20_col2" class="data row20 col2" >3</td>
+      <td id="T_49ba9_row20_col3" class="data row20 col3" >1</td>
+      <td id="T_49ba9_row20_col4" class="data row20 col4" >3</td>
+      <td id="T_49ba9_row20_col5" class="data row20 col5" >3</td>
+      <td id="T_49ba9_row20_col6" class="data row20 col6" >0</td>
+      <td id="T_49ba9_row20_col7" class="data row20 col7" >3</td>
+      <td id="T_49ba9_row20_col8" class="data row20 col8" >3</td>
+      <td id="T_49ba9_row20_col9" class="data row20 col9" >3</td>
+      <td id="T_49ba9_row20_col10" class="data row20 col10" >1</td>
+      <td id="T_49ba9_row20_col11" class="data row20 col11" >3</td>
+      <td id="T_49ba9_row20_col12" class="data row20 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row21_col0" class="data row21 col0" >2022-01-27</td>
+      <td id="T_49ba9_row21_col1" class="data row21 col1" >1</td>
+      <td id="T_49ba9_row21_col2" class="data row21 col2" >1</td>
+      <td id="T_49ba9_row21_col3" class="data row21 col3" >3</td>
+      <td id="T_49ba9_row21_col4" class="data row21 col4" >3</td>
+      <td id="T_49ba9_row21_col5" class="data row21 col5" >3</td>
+      <td id="T_49ba9_row21_col6" class="data row21 col6" >3</td>
+      <td id="T_49ba9_row21_col7" class="data row21 col7" >3</td>
+      <td id="T_49ba9_row21_col8" class="data row21 col8" >1</td>
+      <td id="T_49ba9_row21_col9" class="data row21 col9" >1</td>
+      <td id="T_49ba9_row21_col10" class="data row21 col10" >1</td>
+      <td id="T_49ba9_row21_col11" class="data row21 col11" >1</td>
+      <td id="T_49ba9_row21_col12" class="data row21 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row22_col0" class="data row22 col0" >2022-03-03</td>
+      <td id="T_49ba9_row22_col1" class="data row22 col1" >0</td>
+      <td id="T_49ba9_row22_col2" class="data row22 col2" >0</td>
+      <td id="T_49ba9_row22_col3" class="data row22 col3" >0</td>
+      <td id="T_49ba9_row22_col4" class="data row22 col4" >0</td>
+      <td id="T_49ba9_row22_col5" class="data row22 col5" >2</td>
+      <td id="T_49ba9_row22_col6" class="data row22 col6" >3</td>
+      <td id="T_49ba9_row22_col7" class="data row22 col7" >2</td>
+      <td id="T_49ba9_row22_col8" class="data row22 col8" >0</td>
+      <td id="T_49ba9_row22_col9" class="data row22 col9" >0</td>
+      <td id="T_49ba9_row22_col10" class="data row22 col10" >1</td>
+      <td id="T_49ba9_row22_col11" class="data row22 col11" >0</td>
+      <td id="T_49ba9_row22_col12" class="data row22 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row23_col0" class="data row23 col0" >2022-04-14</td>
+      <td id="T_49ba9_row23_col1" class="data row23 col1" >1</td>
+      <td id="T_49ba9_row23_col2" class="data row23 col2" >3</td>
+      <td id="T_49ba9_row23_col3" class="data row23 col3" >3</td>
+      <td id="T_49ba9_row23_col4" class="data row23 col4" >3</td>
+      <td id="T_49ba9_row23_col5" class="data row23 col5" >3</td>
+      <td id="T_49ba9_row23_col6" class="data row23 col6" >0</td>
+      <td id="T_49ba9_row23_col7" class="data row23 col7" >3</td>
+      <td id="T_49ba9_row23_col8" class="data row23 col8" >1</td>
+      <td id="T_49ba9_row23_col9" class="data row23 col9" >1</td>
+      <td id="T_49ba9_row23_col10" class="data row23 col10" >2</td>
+      <td id="T_49ba9_row23_col11" class="data row23 col11" >1</td>
+      <td id="T_49ba9_row23_col12" class="data row23 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row24_col0" class="data row24 col0" >2022-05-19</td>
+      <td id="T_49ba9_row24_col1" class="data row24 col1" >0</td>
+      <td id="T_49ba9_row24_col2" class="data row24 col2" >0</td>
+      <td id="T_49ba9_row24_col3" class="data row24 col3" >1</td>
+      <td id="T_49ba9_row24_col4" class="data row24 col4" >0</td>
+      <td id="T_49ba9_row24_col5" class="data row24 col5" >0</td>
+      <td id="T_49ba9_row24_col6" class="data row24 col6" >0</td>
+      <td id="T_49ba9_row24_col7" class="data row24 col7" >0</td>
+      <td id="T_49ba9_row24_col8" class="data row24 col8" >3</td>
+      <td id="T_49ba9_row24_col9" class="data row24 col9" >0</td>
+      <td id="T_49ba9_row24_col10" class="data row24 col10" >1</td>
+      <td id="T_49ba9_row24_col11" class="data row24 col11" >0</td>
+      <td id="T_49ba9_row24_col12" class="data row24 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row25_col0" class="data row25 col0" >2022-06-23</td>
+      <td id="T_49ba9_row25_col1" class="data row25 col1" >3</td>
+      <td id="T_49ba9_row25_col2" class="data row25 col2" >0</td>
+      <td id="T_49ba9_row25_col3" class="data row25 col3" >2</td>
+      <td id="T_49ba9_row25_col4" class="data row25 col4" >0</td>
+      <td id="T_49ba9_row25_col5" class="data row25 col5" >2</td>
+      <td id="T_49ba9_row25_col6" class="data row25 col6" >0</td>
+      <td id="T_49ba9_row25_col7" class="data row25 col7" >2</td>
+      <td id="T_49ba9_row25_col8" class="data row25 col8" >2</td>
+      <td id="T_49ba9_row25_col9" class="data row25 col9" >3</td>
+      <td id="T_49ba9_row25_col10" class="data row25 col10" >3</td>
+      <td id="T_49ba9_row25_col11" class="data row25 col11" >1</td>
+      <td id="T_49ba9_row25_col12" class="data row25 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row26_col0" class="data row26 col0" >2022-07-28</td>
+      <td id="T_49ba9_row26_col1" class="data row26 col1" >2</td>
+      <td id="T_49ba9_row26_col2" class="data row26 col2" >2</td>
+      <td id="T_49ba9_row26_col3" class="data row26 col3" >1</td>
+      <td id="T_49ba9_row26_col4" class="data row26 col4" >1</td>
+      <td id="T_49ba9_row26_col5" class="data row26 col5" >3</td>
+      <td id="T_49ba9_row26_col6" class="data row26 col6" >0</td>
+      <td id="T_49ba9_row26_col7" class="data row26 col7" >0</td>
+      <td id="T_49ba9_row26_col8" class="data row26 col8" >1</td>
+      <td id="T_49ba9_row26_col9" class="data row26 col9" >2</td>
+      <td id="T_49ba9_row26_col10" class="data row26 col10" >2</td>
+      <td id="T_49ba9_row26_col11" class="data row26 col11" >2</td>
+      <td id="T_49ba9_row26_col12" class="data row26 col12" >2</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row27_col0" class="data row27 col0" >2022-09-01</td>
+      <td id="T_49ba9_row27_col1" class="data row27 col1" >1</td>
+      <td id="T_49ba9_row27_col2" class="data row27 col2" >0</td>
+      <td id="T_49ba9_row27_col3" class="data row27 col3" >0</td>
+      <td id="T_49ba9_row27_col4" class="data row27 col4" >0</td>
+      <td id="T_49ba9_row27_col5" class="data row27 col5" >0</td>
+      <td id="T_49ba9_row27_col6" class="data row27 col6" >3</td>
+      <td id="T_49ba9_row27_col7" class="data row27 col7" >0</td>
+      <td id="T_49ba9_row27_col8" class="data row27 col8" >3</td>
+      <td id="T_49ba9_row27_col9" class="data row27 col9" >1</td>
+      <td id="T_49ba9_row27_col10" class="data row27 col10" >2</td>
+      <td id="T_49ba9_row27_col11" class="data row27 col11" >1</td>
+      <td id="T_49ba9_row27_col12" class="data row27 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row28_col0" class="data row28 col0" >2022-10-06</td>
+      <td id="T_49ba9_row28_col1" class="data row28 col1" >3</td>
+      <td id="T_49ba9_row28_col2" class="data row28 col2" >3</td>
+      <td id="T_49ba9_row28_col3" class="data row28 col3" >0</td>
+      <td id="T_49ba9_row28_col4" class="data row28 col4" >0</td>
+      <td id="T_49ba9_row28_col5" class="data row28 col5" >0</td>
+      <td id="T_49ba9_row28_col6" class="data row28 col6" >3</td>
+      <td id="T_49ba9_row28_col7" class="data row28 col7" >0</td>
+      <td id="T_49ba9_row28_col8" class="data row28 col8" >3</td>
+      <td id="T_49ba9_row28_col9" class="data row28 col9" >1</td>
+      <td id="T_49ba9_row28_col10" class="data row28 col10" >2</td>
+      <td id="T_49ba9_row28_col11" class="data row28 col11" >3</td>
+      <td id="T_49ba9_row28_col12" class="data row28 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row29_col0" class="data row29 col0" >2022-11-10</td>
+      <td id="T_49ba9_row29_col1" class="data row29 col1" >1</td>
+      <td id="T_49ba9_row29_col2" class="data row29 col2" >1</td>
+      <td id="T_49ba9_row29_col3" class="data row29 col3" >1</td>
+      <td id="T_49ba9_row29_col4" class="data row29 col4" >2</td>
+      <td id="T_49ba9_row29_col5" class="data row29 col5" >1</td>
+      <td id="T_49ba9_row29_col6" class="data row29 col6" >3</td>
+      <td id="T_49ba9_row29_col7" class="data row29 col7" >1</td>
+      <td id="T_49ba9_row29_col8" class="data row29 col8" >1</td>
+      <td id="T_49ba9_row29_col9" class="data row29 col9" >1</td>
+      <td id="T_49ba9_row29_col10" class="data row29 col10" >3</td>
+      <td id="T_49ba9_row29_col11" class="data row29 col11" >1</td>
+      <td id="T_49ba9_row29_col12" class="data row29 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row30_col0" class="data row30 col0" >2022-12-22</td>
+      <td id="T_49ba9_row30_col1" class="data row30 col1" >0</td>
+      <td id="T_49ba9_row30_col2" class="data row30 col2" >0</td>
+      <td id="T_49ba9_row30_col3" class="data row30 col3" >0</td>
+      <td id="T_49ba9_row30_col4" class="data row30 col4" >0</td>
+      <td id="T_49ba9_row30_col5" class="data row30 col5" >0</td>
+      <td id="T_49ba9_row30_col6" class="data row30 col6" >0</td>
+      <td id="T_49ba9_row30_col7" class="data row30 col7" >0</td>
+      <td id="T_49ba9_row30_col8" class="data row30 col8" >0</td>
+      <td id="T_49ba9_row30_col9" class="data row30 col9" >0</td>
+      <td id="T_49ba9_row30_col10" class="data row30 col10" >0</td>
+      <td id="T_49ba9_row30_col11" class="data row30 col11" >0</td>
+      <td id="T_49ba9_row30_col12" class="data row30 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row31_col0" class="data row31 col0" >2023-02-09</td>
+      <td id="T_49ba9_row31_col1" class="data row31 col1" >1</td>
+      <td id="T_49ba9_row31_col2" class="data row31 col2" >1</td>
+      <td id="T_49ba9_row31_col3" class="data row31 col3" >1</td>
+      <td id="T_49ba9_row31_col4" class="data row31 col4" >1</td>
+      <td id="T_49ba9_row31_col5" class="data row31 col5" >1</td>
+      <td id="T_49ba9_row31_col6" class="data row31 col6" >3</td>
+      <td id="T_49ba9_row31_col7" class="data row31 col7" >1</td>
+      <td id="T_49ba9_row31_col8" class="data row31 col8" >1</td>
+      <td id="T_49ba9_row31_col9" class="data row31 col9" >3</td>
+      <td id="T_49ba9_row31_col10" class="data row31 col10" >1</td>
+      <td id="T_49ba9_row31_col11" class="data row31 col11" >1</td>
+      <td id="T_49ba9_row31_col12" class="data row31 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row32_col0" class="data row32 col0" >2023-03-16</td>
+      <td id="T_49ba9_row32_col1" class="data row32 col1" >0</td>
+      <td id="T_49ba9_row32_col2" class="data row32 col2" >0</td>
+      <td id="T_49ba9_row32_col3" class="data row32 col3" >0</td>
+      <td id="T_49ba9_row32_col4" class="data row32 col4" >0</td>
+      <td id="T_49ba9_row32_col5" class="data row32 col5" >0</td>
+      <td id="T_49ba9_row32_col6" class="data row32 col6" >3</td>
+      <td id="T_49ba9_row32_col7" class="data row32 col7" >0</td>
+      <td id="T_49ba9_row32_col8" class="data row32 col8" >0</td>
+      <td id="T_49ba9_row32_col9" class="data row32 col9" >3</td>
+      <td id="T_49ba9_row32_col10" class="data row32 col10" >1</td>
+      <td id="T_49ba9_row32_col11" class="data row32 col11" >0</td>
+      <td id="T_49ba9_row32_col12" class="data row32 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row33_col0" class="data row33 col0" >2023-04-27</td>
+      <td id="T_49ba9_row33_col1" class="data row33 col1" >1</td>
+      <td id="T_49ba9_row33_col2" class="data row33 col2" >0</td>
+      <td id="T_49ba9_row33_col3" class="data row33 col3" >3</td>
+      <td id="T_49ba9_row33_col4" class="data row33 col4" >3</td>
+      <td id="T_49ba9_row33_col5" class="data row33 col5" >0</td>
+      <td id="T_49ba9_row33_col6" class="data row33 col6" >3</td>
+      <td id="T_49ba9_row33_col7" class="data row33 col7" >1</td>
+      <td id="T_49ba9_row33_col8" class="data row33 col8" >1</td>
+      <td id="T_49ba9_row33_col9" class="data row33 col9" >0</td>
+      <td id="T_49ba9_row33_col10" class="data row33 col10" >0</td>
+      <td id="T_49ba9_row33_col11" class="data row33 col11" >1</td>
+      <td id="T_49ba9_row33_col12" class="data row33 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row34_col0" class="data row34 col0" >2023-06-01</td>
+      <td id="T_49ba9_row34_col1" class="data row34 col1" >3</td>
+      <td id="T_49ba9_row34_col2" class="data row34 col2" >3</td>
+      <td id="T_49ba9_row34_col3" class="data row34 col3" >2</td>
+      <td id="T_49ba9_row34_col4" class="data row34 col4" >2</td>
+      <td id="T_49ba9_row34_col5" class="data row34 col5" >0</td>
+      <td id="T_49ba9_row34_col6" class="data row34 col6" >3</td>
+      <td id="T_49ba9_row34_col7" class="data row34 col7" >3</td>
+      <td id="T_49ba9_row34_col8" class="data row34 col8" >3</td>
+      <td id="T_49ba9_row34_col9" class="data row34 col9" >3</td>
+      <td id="T_49ba9_row34_col10" class="data row34 col10" >0</td>
+      <td id="T_49ba9_row34_col11" class="data row34 col11" >3</td>
+      <td id="T_49ba9_row34_col12" class="data row34 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row35_col0" class="data row35 col0" >2023-07-06</td>
+      <td id="T_49ba9_row35_col1" class="data row35 col1" >2</td>
+      <td id="T_49ba9_row35_col2" class="data row35 col2" >2</td>
+      <td id="T_49ba9_row35_col3" class="data row35 col3" >1</td>
+      <td id="T_49ba9_row35_col4" class="data row35 col4" >3</td>
+      <td id="T_49ba9_row35_col5" class="data row35 col5" >2</td>
+      <td id="T_49ba9_row35_col6" class="data row35 col6" >0</td>
+      <td id="T_49ba9_row35_col7" class="data row35 col7" >2</td>
+      <td id="T_49ba9_row35_col8" class="data row35 col8" >1</td>
+      <td id="T_49ba9_row35_col9" class="data row35 col9" >3</td>
+      <td id="T_49ba9_row35_col10" class="data row35 col10" >3</td>
+      <td id="T_49ba9_row35_col11" class="data row35 col11" >2</td>
+      <td id="T_49ba9_row35_col12" class="data row35 col12" >2</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row36_col0" class="data row36 col0" >2023-08-10</td>
+      <td id="T_49ba9_row36_col1" class="data row36 col1" >3</td>
+      <td id="T_49ba9_row36_col2" class="data row36 col2" >2</td>
+      <td id="T_49ba9_row36_col3" class="data row36 col3" >3</td>
+      <td id="T_49ba9_row36_col4" class="data row36 col4" >3</td>
+      <td id="T_49ba9_row36_col5" class="data row36 col5" >3</td>
+      <td id="T_49ba9_row36_col6" class="data row36 col6" >0</td>
+      <td id="T_49ba9_row36_col7" class="data row36 col7" >3</td>
+      <td id="T_49ba9_row36_col8" class="data row36 col8" >3</td>
+      <td id="T_49ba9_row36_col9" class="data row36 col9" >3</td>
+      <td id="T_49ba9_row36_col10" class="data row36 col10" >3</td>
+      <td id="T_49ba9_row36_col11" class="data row36 col11" >3</td>
+      <td id="T_49ba9_row36_col12" class="data row36 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row37_col0" class="data row37 col0" >2023-09-14</td>
+      <td id="T_49ba9_row37_col1" class="data row37 col1" >2</td>
+      <td id="T_49ba9_row37_col2" class="data row37 col2" >2</td>
+      <td id="T_49ba9_row37_col3" class="data row37 col3" >2</td>
+      <td id="T_49ba9_row37_col4" class="data row37 col4" >2</td>
+      <td id="T_49ba9_row37_col5" class="data row37 col5" >2</td>
+      <td id="T_49ba9_row37_col6" class="data row37 col6" >3</td>
+      <td id="T_49ba9_row37_col7" class="data row37 col7" >2</td>
+      <td id="T_49ba9_row37_col8" class="data row37 col8" >1</td>
+      <td id="T_49ba9_row37_col9" class="data row37 col9" >2</td>
+      <td id="T_49ba9_row37_col10" class="data row37 col10" >2</td>
+      <td id="T_49ba9_row37_col11" class="data row37 col11" >2</td>
+      <td id="T_49ba9_row37_col12" class="data row37 col12" >2</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row38_col0" class="data row38 col0" >2023-10-19</td>
+      <td id="T_49ba9_row38_col1" class="data row38 col1" >0</td>
+      <td id="T_49ba9_row38_col2" class="data row38 col2" >2</td>
+      <td id="T_49ba9_row38_col3" class="data row38 col3" >2</td>
+      <td id="T_49ba9_row38_col4" class="data row38 col4" >2</td>
+      <td id="T_49ba9_row38_col5" class="data row38 col5" >2</td>
+      <td id="T_49ba9_row38_col6" class="data row38 col6" >3</td>
+      <td id="T_49ba9_row38_col7" class="data row38 col7" >2</td>
+      <td id="T_49ba9_row38_col8" class="data row38 col8" >2</td>
+      <td id="T_49ba9_row38_col9" class="data row38 col9" >0</td>
+      <td id="T_49ba9_row38_col10" class="data row38 col10" >0</td>
+      <td id="T_49ba9_row38_col11" class="data row38 col11" >0</td>
+      <td id="T_49ba9_row38_col12" class="data row38 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row39_col0" class="data row39 col0" >2023-11-30</td>
+      <td id="T_49ba9_row39_col1" class="data row39 col1" >3</td>
+      <td id="T_49ba9_row39_col2" class="data row39 col2" >3</td>
+      <td id="T_49ba9_row39_col3" class="data row39 col3" >3</td>
+      <td id="T_49ba9_row39_col4" class="data row39 col4" >3</td>
+      <td id="T_49ba9_row39_col5" class="data row39 col5" >3</td>
+      <td id="T_49ba9_row39_col6" class="data row39 col6" >3</td>
+      <td id="T_49ba9_row39_col7" class="data row39 col7" >3</td>
+      <td id="T_49ba9_row39_col8" class="data row39 col8" >3</td>
+      <td id="T_49ba9_row39_col9" class="data row39 col9" >0</td>
+      <td id="T_49ba9_row39_col10" class="data row39 col10" >0</td>
+      <td id="T_49ba9_row39_col11" class="data row39 col11" >3</td>
+      <td id="T_49ba9_row39_col12" class="data row39 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row40_col0" class="data row40 col0" >2024-01-11</td>
+      <td id="T_49ba9_row40_col1" class="data row40 col1" >2</td>
+      <td id="T_49ba9_row40_col2" class="data row40 col2" >2</td>
+      <td id="T_49ba9_row40_col3" class="data row40 col3" >3</td>
+      <td id="T_49ba9_row40_col4" class="data row40 col4" >3</td>
+      <td id="T_49ba9_row40_col5" class="data row40 col5" >2</td>
+      <td id="T_49ba9_row40_col6" class="data row40 col6" >3</td>
+      <td id="T_49ba9_row40_col7" class="data row40 col7" >1</td>
+      <td id="T_49ba9_row40_col8" class="data row40 col8" >1</td>
+      <td id="T_49ba9_row40_col9" class="data row40 col9" >1</td>
+      <td id="T_49ba9_row40_col10" class="data row40 col10" >1</td>
+      <td id="T_49ba9_row40_col11" class="data row40 col11" >2</td>
+      <td id="T_49ba9_row40_col12" class="data row40 col12" >2</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row41_col0" class="data row41 col0" >2024-02-15</td>
+      <td id="T_49ba9_row41_col1" class="data row41 col1" >3</td>
+      <td id="T_49ba9_row41_col2" class="data row41 col2" >3</td>
+      <td id="T_49ba9_row41_col3" class="data row41 col3" >2</td>
+      <td id="T_49ba9_row41_col4" class="data row41 col4" >2</td>
+      <td id="T_49ba9_row41_col5" class="data row41 col5" >2</td>
+      <td id="T_49ba9_row41_col6" class="data row41 col6" >0</td>
+      <td id="T_49ba9_row41_col7" class="data row41 col7" >2</td>
+      <td id="T_49ba9_row41_col8" class="data row41 col8" >3</td>
+      <td id="T_49ba9_row41_col9" class="data row41 col9" >3</td>
+      <td id="T_49ba9_row41_col10" class="data row41 col10" >3</td>
+      <td id="T_49ba9_row41_col11" class="data row41 col11" >3</td>
+      <td id="T_49ba9_row41_col12" class="data row41 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row42_col0" class="data row42 col0" >2024-03-21</td>
+      <td id="T_49ba9_row42_col1" class="data row42 col1" >3</td>
+      <td id="T_49ba9_row42_col2" class="data row42 col2" >3</td>
+      <td id="T_49ba9_row42_col3" class="data row42 col3" >3</td>
+      <td id="T_49ba9_row42_col4" class="data row42 col4" >3</td>
+      <td id="T_49ba9_row42_col5" class="data row42 col5" >3</td>
+      <td id="T_49ba9_row42_col6" class="data row42 col6" >0</td>
+      <td id="T_49ba9_row42_col7" class="data row42 col7" >3</td>
+      <td id="T_49ba9_row42_col8" class="data row42 col8" >3</td>
+      <td id="T_49ba9_row42_col9" class="data row42 col9" >0</td>
+      <td id="T_49ba9_row42_col10" class="data row42 col10" >2</td>
+      <td id="T_49ba9_row42_col11" class="data row42 col11" >3</td>
+      <td id="T_49ba9_row42_col12" class="data row42 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row43_col0" class="data row43 col0" >2024-04-25</td>
+      <td id="T_49ba9_row43_col1" class="data row43 col1" >2</td>
+      <td id="T_49ba9_row43_col2" class="data row43 col2" >3</td>
+      <td id="T_49ba9_row43_col3" class="data row43 col3" >0</td>
+      <td id="T_49ba9_row43_col4" class="data row43 col4" >0</td>
+      <td id="T_49ba9_row43_col5" class="data row43 col5" >3</td>
+      <td id="T_49ba9_row43_col6" class="data row43 col6" >0</td>
+      <td id="T_49ba9_row43_col7" class="data row43 col7" >2</td>
+      <td id="T_49ba9_row43_col8" class="data row43 col8" >2</td>
+      <td id="T_49ba9_row43_col9" class="data row43 col9" >2</td>
+      <td id="T_49ba9_row43_col10" class="data row43 col10" >2</td>
+      <td id="T_49ba9_row43_col11" class="data row43 col11" >2</td>
+      <td id="T_49ba9_row43_col12" class="data row43 col12" >2</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row44_col0" class="data row44 col0" >2024-05-30</td>
+      <td id="T_49ba9_row44_col1" class="data row44 col1" >3</td>
+      <td id="T_49ba9_row44_col2" class="data row44 col2" >0</td>
+      <td id="T_49ba9_row44_col3" class="data row44 col3" >3</td>
+      <td id="T_49ba9_row44_col4" class="data row44 col4" >3</td>
+      <td id="T_49ba9_row44_col5" class="data row44 col5" >3</td>
+      <td id="T_49ba9_row44_col6" class="data row44 col6" >3</td>
+      <td id="T_49ba9_row44_col7" class="data row44 col7" >3</td>
+      <td id="T_49ba9_row44_col8" class="data row44 col8" >2</td>
+      <td id="T_49ba9_row44_col9" class="data row44 col9" >2</td>
+      <td id="T_49ba9_row44_col10" class="data row44 col10" >3</td>
+      <td id="T_49ba9_row44_col11" class="data row44 col11" >3</td>
+      <td id="T_49ba9_row44_col12" class="data row44 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row45_col0" class="data row45 col0" >2024-07-11</td>
+      <td id="T_49ba9_row45_col1" class="data row45 col1" >3</td>
+      <td id="T_49ba9_row45_col2" class="data row45 col2" >2</td>
+      <td id="T_49ba9_row45_col3" class="data row45 col3" >3</td>
+      <td id="T_49ba9_row45_col4" class="data row45 col4" >3</td>
+      <td id="T_49ba9_row45_col5" class="data row45 col5" >3</td>
+      <td id="T_49ba9_row45_col6" class="data row45 col6" >0</td>
+      <td id="T_49ba9_row45_col7" class="data row45 col7" >3</td>
+      <td id="T_49ba9_row45_col8" class="data row45 col8" >3</td>
+      <td id="T_49ba9_row45_col9" class="data row45 col9" >3</td>
+      <td id="T_49ba9_row45_col10" class="data row45 col10" >3</td>
+      <td id="T_49ba9_row45_col11" class="data row45 col11" >3</td>
+      <td id="T_49ba9_row45_col12" class="data row45 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row46_col0" class="data row46 col0" >2024-08-15</td>
+      <td id="T_49ba9_row46_col1" class="data row46 col1" >2</td>
+      <td id="T_49ba9_row46_col2" class="data row46 col2" >1</td>
+      <td id="T_49ba9_row46_col3" class="data row46 col3" >3</td>
+      <td id="T_49ba9_row46_col4" class="data row46 col4" >3</td>
+      <td id="T_49ba9_row46_col5" class="data row46 col5" >2</td>
+      <td id="T_49ba9_row46_col6" class="data row46 col6" >3</td>
+      <td id="T_49ba9_row46_col7" class="data row46 col7" >1</td>
+      <td id="T_49ba9_row46_col8" class="data row46 col8" >1</td>
+      <td id="T_49ba9_row46_col9" class="data row46 col9" >0</td>
+      <td id="T_49ba9_row46_col10" class="data row46 col10" >0</td>
+      <td id="T_49ba9_row46_col11" class="data row46 col11" >2</td>
+      <td id="T_49ba9_row46_col12" class="data row46 col12" >2</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row47_col0" class="data row47 col0" >2024-09-19</td>
+      <td id="T_49ba9_row47_col1" class="data row47 col1" >1</td>
+      <td id="T_49ba9_row47_col2" class="data row47 col2" >3</td>
+      <td id="T_49ba9_row47_col3" class="data row47 col3" >1</td>
+      <td id="T_49ba9_row47_col4" class="data row47 col4" >1</td>
+      <td id="T_49ba9_row47_col5" class="data row47 col5" >1</td>
+      <td id="T_49ba9_row47_col6" class="data row47 col6" >0</td>
+      <td id="T_49ba9_row47_col7" class="data row47 col7" >1</td>
+      <td id="T_49ba9_row47_col8" class="data row47 col8" >2</td>
+      <td id="T_49ba9_row47_col9" class="data row47 col9" >1</td>
+      <td id="T_49ba9_row47_col10" class="data row47 col10" >1</td>
+      <td id="T_49ba9_row47_col11" class="data row47 col11" >1</td>
+      <td id="T_49ba9_row47_col12" class="data row47 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row48_col0" class="data row48 col0" >2024-10-24</td>
+      <td id="T_49ba9_row48_col1" class="data row48 col1" >0</td>
+      <td id="T_49ba9_row48_col2" class="data row48 col2" >3</td>
+      <td id="T_49ba9_row48_col3" class="data row48 col3" >0</td>
+      <td id="T_49ba9_row48_col4" class="data row48 col4" >3</td>
+      <td id="T_49ba9_row48_col5" class="data row48 col5" >3</td>
+      <td id="T_49ba9_row48_col6" class="data row48 col6" >3</td>
+      <td id="T_49ba9_row48_col7" class="data row48 col7" >3</td>
+      <td id="T_49ba9_row48_col8" class="data row48 col8" >3</td>
+      <td id="T_49ba9_row48_col9" class="data row48 col9" >0</td>
+      <td id="T_49ba9_row48_col10" class="data row48 col10" >1</td>
+      <td id="T_49ba9_row48_col11" class="data row48 col11" >0</td>
+      <td id="T_49ba9_row48_col12" class="data row48 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row49_col0" class="data row49 col0" >2024-12-05</td>
+      <td id="T_49ba9_row49_col1" class="data row49 col1" >0</td>
+      <td id="T_49ba9_row49_col2" class="data row49 col2" >3</td>
+      <td id="T_49ba9_row49_col3" class="data row49 col3" >3</td>
+      <td id="T_49ba9_row49_col4" class="data row49 col4" >3</td>
+      <td id="T_49ba9_row49_col5" class="data row49 col5" >3</td>
+      <td id="T_49ba9_row49_col6" class="data row49 col6" >0</td>
+      <td id="T_49ba9_row49_col7" class="data row49 col7" >3</td>
+      <td id="T_49ba9_row49_col8" class="data row49 col8" >0</td>
+      <td id="T_49ba9_row49_col9" class="data row49 col9" >0</td>
+      <td id="T_49ba9_row49_col10" class="data row49 col10" >2</td>
+      <td id="T_49ba9_row49_col11" class="data row49 col11" >1</td>
+      <td id="T_49ba9_row49_col12" class="data row49 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row50_col0" class="data row50 col0" >2025-01-16</td>
+      <td id="T_49ba9_row50_col1" class="data row50 col1" >0</td>
+      <td id="T_49ba9_row50_col2" class="data row50 col2" >3</td>
+      <td id="T_49ba9_row50_col3" class="data row50 col3" >0</td>
+      <td id="T_49ba9_row50_col4" class="data row50 col4" >2</td>
+      <td id="T_49ba9_row50_col5" class="data row50 col5" >2</td>
+      <td id="T_49ba9_row50_col6" class="data row50 col6" >0</td>
+      <td id="T_49ba9_row50_col7" class="data row50 col7" >2</td>
+      <td id="T_49ba9_row50_col8" class="data row50 col8" >0</td>
+      <td id="T_49ba9_row50_col9" class="data row50 col9" >0</td>
+      <td id="T_49ba9_row50_col10" class="data row50 col10" >1</td>
+      <td id="T_49ba9_row50_col11" class="data row50 col11" >0</td>
+      <td id="T_49ba9_row50_col12" class="data row50 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row51_col0" class="data row51 col0" >2025-02-20</td>
+      <td id="T_49ba9_row51_col1" class="data row51 col1" >1</td>
+      <td id="T_49ba9_row51_col2" class="data row51 col2" >3</td>
+      <td id="T_49ba9_row51_col3" class="data row51 col3" >3</td>
+      <td id="T_49ba9_row51_col4" class="data row51 col4" >3</td>
+      <td id="T_49ba9_row51_col5" class="data row51 col5" >1</td>
+      <td id="T_49ba9_row51_col6" class="data row51 col6" >0</td>
+      <td id="T_49ba9_row51_col7" class="data row51 col7" >1</td>
+      <td id="T_49ba9_row51_col8" class="data row51 col8" >0</td>
+      <td id="T_49ba9_row51_col9" class="data row51 col9" >3</td>
+      <td id="T_49ba9_row51_col10" class="data row51 col10" >2</td>
+      <td id="T_49ba9_row51_col11" class="data row51 col11" >0</td>
+      <td id="T_49ba9_row51_col12" class="data row51 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row52_col0" class="data row52 col0" >2025-03-27</td>
+      <td id="T_49ba9_row52_col1" class="data row52 col1" >0</td>
+      <td id="T_49ba9_row52_col2" class="data row52 col2" >0</td>
+      <td id="T_49ba9_row52_col3" class="data row52 col3" >0</td>
+      <td id="T_49ba9_row52_col4" class="data row52 col4" >0</td>
+      <td id="T_49ba9_row52_col5" class="data row52 col5" >0</td>
+      <td id="T_49ba9_row52_col6" class="data row52 col6" >3</td>
+      <td id="T_49ba9_row52_col7" class="data row52 col7" >0</td>
+      <td id="T_49ba9_row52_col8" class="data row52 col8" >0</td>
+      <td id="T_49ba9_row52_col9" class="data row52 col9" >3</td>
+      <td id="T_49ba9_row52_col10" class="data row52 col10" >3</td>
+      <td id="T_49ba9_row52_col11" class="data row52 col11" >0</td>
+      <td id="T_49ba9_row52_col12" class="data row52 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row53_col0" class="data row53 col0" >2025-05-01</td>
+      <td id="T_49ba9_row53_col1" class="data row53 col1" >3</td>
+      <td id="T_49ba9_row53_col2" class="data row53 col2" >2</td>
+      <td id="T_49ba9_row53_col3" class="data row53 col3" >0</td>
+      <td id="T_49ba9_row53_col4" class="data row53 col4" >1</td>
+      <td id="T_49ba9_row53_col5" class="data row53 col5" >3</td>
+      <td id="T_49ba9_row53_col6" class="data row53 col6" >3</td>
+      <td id="T_49ba9_row53_col7" class="data row53 col7" >0</td>
+      <td id="T_49ba9_row53_col8" class="data row53 col8" >0</td>
+      <td id="T_49ba9_row53_col9" class="data row53 col9" >3</td>
+      <td id="T_49ba9_row53_col10" class="data row53 col10" >1</td>
+      <td id="T_49ba9_row53_col11" class="data row53 col11" >3</td>
+      <td id="T_49ba9_row53_col12" class="data row53 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row54_col0" class="data row54 col0" >2025-06-05</td>
+      <td id="T_49ba9_row54_col1" class="data row54 col1" >0</td>
+      <td id="T_49ba9_row54_col2" class="data row54 col2" >0</td>
+      <td id="T_49ba9_row54_col3" class="data row54 col3" >0</td>
+      <td id="T_49ba9_row54_col4" class="data row54 col4" >1</td>
+      <td id="T_49ba9_row54_col5" class="data row54 col5" >2</td>
+      <td id="T_49ba9_row54_col6" class="data row54 col6" >0</td>
+      <td id="T_49ba9_row54_col7" class="data row54 col7" >1</td>
+      <td id="T_49ba9_row54_col8" class="data row54 col8" >0</td>
+      <td id="T_49ba9_row54_col9" class="data row54 col9" >0</td>
+      <td id="T_49ba9_row54_col10" class="data row54 col10" >2</td>
+      <td id="T_49ba9_row54_col11" class="data row54 col11" >0</td>
+      <td id="T_49ba9_row54_col12" class="data row54 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row55_col0" class="data row55 col0" >2025-07-17</td>
+      <td id="T_49ba9_row55_col1" class="data row55 col1" >1</td>
+      <td id="T_49ba9_row55_col2" class="data row55 col2" >1</td>
+      <td id="T_49ba9_row55_col3" class="data row55 col3" >2</td>
+      <td id="T_49ba9_row55_col4" class="data row55 col4" >2</td>
+      <td id="T_49ba9_row55_col5" class="data row55 col5" >1</td>
+      <td id="T_49ba9_row55_col6" class="data row55 col6" >0</td>
+      <td id="T_49ba9_row55_col7" class="data row55 col7" >1</td>
+      <td id="T_49ba9_row55_col8" class="data row55 col8" >1</td>
+      <td id="T_49ba9_row55_col9" class="data row55 col9" >0</td>
+      <td id="T_49ba9_row55_col10" class="data row55 col10" >1</td>
+      <td id="T_49ba9_row55_col11" class="data row55 col11" >1</td>
+      <td id="T_49ba9_row55_col12" class="data row55 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row56_col0" class="data row56 col0" >2025-08-21</td>
+      <td id="T_49ba9_row56_col1" class="data row56 col1" >2</td>
+      <td id="T_49ba9_row56_col2" class="data row56 col2" >3</td>
+      <td id="T_49ba9_row56_col3" class="data row56 col3" >0</td>
+      <td id="T_49ba9_row56_col4" class="data row56 col4" >0</td>
+      <td id="T_49ba9_row56_col5" class="data row56 col5" >3</td>
+      <td id="T_49ba9_row56_col6" class="data row56 col6" >0</td>
+      <td id="T_49ba9_row56_col7" class="data row56 col7" >2</td>
+      <td id="T_49ba9_row56_col8" class="data row56 col8" >3</td>
+      <td id="T_49ba9_row56_col9" class="data row56 col9" >0</td>
+      <td id="T_49ba9_row56_col10" class="data row56 col10" >1</td>
+      <td id="T_49ba9_row56_col11" class="data row56 col11" >2</td>
+      <td id="T_49ba9_row56_col12" class="data row56 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row57_col0" class="data row57 col0" >2025-09-25</td>
+      <td id="T_49ba9_row57_col1" class="data row57 col1" >3</td>
+      <td id="T_49ba9_row57_col2" class="data row57 col2" >1</td>
+      <td id="T_49ba9_row57_col3" class="data row57 col3" >3</td>
+      <td id="T_49ba9_row57_col4" class="data row57 col4" >3</td>
+      <td id="T_49ba9_row57_col5" class="data row57 col5" >0</td>
+      <td id="T_49ba9_row57_col6" class="data row57 col6" >3</td>
+      <td id="T_49ba9_row57_col7" class="data row57 col7" >0</td>
+      <td id="T_49ba9_row57_col8" class="data row57 col8" >1</td>
+      <td id="T_49ba9_row57_col9" class="data row57 col9" >3</td>
+      <td id="T_49ba9_row57_col10" class="data row57 col10" >2</td>
+      <td id="T_49ba9_row57_col11" class="data row57 col11" >3</td>
+      <td id="T_49ba9_row57_col12" class="data row57 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row58_col0" class="data row58 col0" >2025-10-30</td>
+      <td id="T_49ba9_row58_col1" class="data row58 col1" >0</td>
+      <td id="T_49ba9_row58_col2" class="data row58 col2" >2</td>
+      <td id="T_49ba9_row58_col3" class="data row58 col3" >0</td>
+      <td id="T_49ba9_row58_col4" class="data row58 col4" >3</td>
+      <td id="T_49ba9_row58_col5" class="data row58 col5" >0</td>
+      <td id="T_49ba9_row58_col6" class="data row58 col6" >0</td>
+      <td id="T_49ba9_row58_col7" class="data row58 col7" >3</td>
+      <td id="T_49ba9_row58_col8" class="data row58 col8" >0</td>
+      <td id="T_49ba9_row58_col9" class="data row58 col9" >0</td>
+      <td id="T_49ba9_row58_col10" class="data row58 col10" >1</td>
+      <td id="T_49ba9_row58_col11" class="data row58 col11" >0</td>
+      <td id="T_49ba9_row58_col12" class="data row58 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row59_col0" class="data row59 col0" >2025-12-11</td>
+      <td id="T_49ba9_row59_col1" class="data row59 col1" >2</td>
+      <td id="T_49ba9_row59_col2" class="data row59 col2" >3</td>
+      <td id="T_49ba9_row59_col3" class="data row59 col3" >2</td>
+      <td id="T_49ba9_row59_col4" class="data row59 col4" >2</td>
+      <td id="T_49ba9_row59_col5" class="data row59 col5" >0</td>
+      <td id="T_49ba9_row59_col6" class="data row59 col6" >0</td>
+      <td id="T_49ba9_row59_col7" class="data row59 col7" >2</td>
+      <td id="T_49ba9_row59_col8" class="data row59 col8" >2</td>
+      <td id="T_49ba9_row59_col9" class="data row59 col9" >2</td>
+      <td id="T_49ba9_row59_col10" class="data row59 col10" >0</td>
+      <td id="T_49ba9_row59_col11" class="data row59 col11" >2</td>
+      <td id="T_49ba9_row59_col12" class="data row59 col12" >2</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row60_col0" class="data row60 col0" >2026-01-29</td>
+      <td id="T_49ba9_row60_col1" class="data row60 col1" >0</td>
+      <td id="T_49ba9_row60_col2" class="data row60 col2" >0</td>
+      <td id="T_49ba9_row60_col3" class="data row60 col3" >0</td>
+      <td id="T_49ba9_row60_col4" class="data row60 col4" >0</td>
+      <td id="T_49ba9_row60_col5" class="data row60 col5" >0</td>
+      <td id="T_49ba9_row60_col6" class="data row60 col6" >3</td>
+      <td id="T_49ba9_row60_col7" class="data row60 col7" >2</td>
+      <td id="T_49ba9_row60_col8" class="data row60 col8" >3</td>
+      <td id="T_49ba9_row60_col9" class="data row60 col9" >3</td>
+      <td id="T_49ba9_row60_col10" class="data row60 col10" >2</td>
+      <td id="T_49ba9_row60_col11" class="data row60 col11" >3</td>
+      <td id="T_49ba9_row60_col12" class="data row60 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row61_col0" class="data row61 col0" >2026-03-05</td>
+      <td id="T_49ba9_row61_col1" class="data row61 col1" >3</td>
+      <td id="T_49ba9_row61_col2" class="data row61 col2" >1</td>
+      <td id="T_49ba9_row61_col3" class="data row61 col3" >0</td>
+      <td id="T_49ba9_row61_col4" class="data row61 col4" >0</td>
+      <td id="T_49ba9_row61_col5" class="data row61 col5" >2</td>
+      <td id="T_49ba9_row61_col6" class="data row61 col6" >0</td>
+      <td id="T_49ba9_row61_col7" class="data row61 col7" >2</td>
+      <td id="T_49ba9_row61_col8" class="data row61 col8" >3</td>
+      <td id="T_49ba9_row61_col9" class="data row61 col9" >1</td>
+      <td id="T_49ba9_row61_col10" class="data row61 col10" >0</td>
+      <td id="T_49ba9_row61_col11" class="data row61 col11" >0</td>
+      <td id="T_49ba9_row61_col12" class="data row61 col12" >0</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row62_col0" class="data row62 col0" >2026-04-09</td>
+      <td id="T_49ba9_row62_col1" class="data row62 col1" >2</td>
+      <td id="T_49ba9_row62_col2" class="data row62 col2" >2</td>
+      <td id="T_49ba9_row62_col3" class="data row62 col3" >2</td>
+      <td id="T_49ba9_row62_col4" class="data row62 col4" >2</td>
+      <td id="T_49ba9_row62_col5" class="data row62 col5" >2</td>
+      <td id="T_49ba9_row62_col6" class="data row62 col6" >0</td>
+      <td id="T_49ba9_row62_col7" class="data row62 col7" >0</td>
+      <td id="T_49ba9_row62_col8" class="data row62 col8" >2</td>
+      <td id="T_49ba9_row62_col9" class="data row62 col9" >0</td>
+      <td id="T_49ba9_row62_col10" class="data row62 col10" >0</td>
+      <td id="T_49ba9_row62_col11" class="data row62 col11" >2</td>
+      <td id="T_49ba9_row62_col12" class="data row62 col12" >2</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row63_col0" class="data row63 col0" >2026-05-14</td>
+      <td id="T_49ba9_row63_col1" class="data row63 col1" >3</td>
+      <td id="T_49ba9_row63_col2" class="data row63 col2" >0</td>
+      <td id="T_49ba9_row63_col3" class="data row63 col3" >2</td>
+      <td id="T_49ba9_row63_col4" class="data row63 col4" >0</td>
+      <td id="T_49ba9_row63_col5" class="data row63 col5" >3</td>
+      <td id="T_49ba9_row63_col6" class="data row63 col6" >3</td>
+      <td id="T_49ba9_row63_col7" class="data row63 col7" >0</td>
+      <td id="T_49ba9_row63_col8" class="data row63 col8" >2</td>
+      <td id="T_49ba9_row63_col9" class="data row63 col9" >3</td>
+      <td id="T_49ba9_row63_col10" class="data row63 col10" >3</td>
+      <td id="T_49ba9_row63_col11" class="data row63 col11" >3</td>
+      <td id="T_49ba9_row63_col12" class="data row63 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row64_col0" class="data row64 col0" >2026-06-18</td>
+      <td id="T_49ba9_row64_col1" class="data row64 col1" >3</td>
+      <td id="T_49ba9_row64_col2" class="data row64 col2" >3</td>
+      <td id="T_49ba9_row64_col3" class="data row64 col3" >3</td>
+      <td id="T_49ba9_row64_col4" class="data row64 col4" >3</td>
+      <td id="T_49ba9_row64_col5" class="data row64 col5" >3</td>
+      <td id="T_49ba9_row64_col6" class="data row64 col6" >0</td>
+      <td id="T_49ba9_row64_col7" class="data row64 col7" >3</td>
+      <td id="T_49ba9_row64_col8" class="data row64 col8" >3</td>
+      <td id="T_49ba9_row64_col9" class="data row64 col9" >0</td>
+      <td id="T_49ba9_row64_col10" class="data row64 col10" >0</td>
+      <td id="T_49ba9_row64_col11" class="data row64 col11" >3</td>
+      <td id="T_49ba9_row64_col12" class="data row64 col12" >1</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row65_col0" class="data row65 col0" >2026-07-23</td>
+      <td id="T_49ba9_row65_col1" class="data row65 col1" >2</td>
+      <td id="T_49ba9_row65_col2" class="data row65 col2" >3</td>
+      <td id="T_49ba9_row65_col3" class="data row65 col3" >2</td>
+      <td id="T_49ba9_row65_col4" class="data row65 col4" >2</td>
+      <td id="T_49ba9_row65_col5" class="data row65 col5" >3</td>
+      <td id="T_49ba9_row65_col6" class="data row65 col6" >0</td>
+      <td id="T_49ba9_row65_col7" class="data row65 col7" >1</td>
+      <td id="T_49ba9_row65_col8" class="data row65 col8" >2</td>
+      <td id="T_49ba9_row65_col9" class="data row65 col9" >3</td>
+      <td id="T_49ba9_row65_col10" class="data row65 col10" >3</td>
+      <td id="T_49ba9_row65_col11" class="data row65 col11" >3</td>
+      <td id="T_49ba9_row65_col12" class="data row65 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row66_col0" class="data row66 col0" >2026-08-27</td>
+      <td id="T_49ba9_row66_col1" class="data row66 col1" >1</td>
+      <td id="T_49ba9_row66_col2" class="data row66 col2" >0</td>
+      <td id="T_49ba9_row66_col3" class="data row66 col3" >0</td>
+      <td id="T_49ba9_row66_col4" class="data row66 col4" >0</td>
+      <td id="T_49ba9_row66_col5" class="data row66 col5" >0</td>
+      <td id="T_49ba9_row66_col6" class="data row66 col6" >0</td>
+      <td id="T_49ba9_row66_col7" class="data row66 col7" >0</td>
+      <td id="T_49ba9_row66_col8" class="data row66 col8" >0</td>
+      <td id="T_49ba9_row66_col9" class="data row66 col9" >0</td>
+      <td id="T_49ba9_row66_col10" class="data row66 col10" >1</td>
+      <td id="T_49ba9_row66_col11" class="data row66 col11" >3</td>
+      <td id="T_49ba9_row66_col12" class="data row66 col12" >3</td>
+    </tr>
+    <tr>
+      <td id="T_49ba9_row67_col0" class="data row67 col0" >Test Accuracy</td>
+      <td id="T_49ba9_row67_col1" class="data row67 col1" ></td>
+      <td id="T_49ba9_row67_col2" class="data row67 col2" >43.28%</td>
+      <td id="T_49ba9_row67_col3" class="data row67 col3" >47.76%</td>
+      <td id="T_49ba9_row67_col4" class="data row67 col4" >46.27%</td>
+      <td id="T_49ba9_row67_col5" class="data row67 col5" >46.27%</td>
+      <td id="T_49ba9_row67_col6" class="data row67 col6" >28.36%</td>
+      <td id="T_49ba9_row67_col7" class="data row67 col7" >49.25%</td>
+      <td id="T_49ba9_row67_col8" class="data row67 col8" >56.72%</td>
+      <td id="T_49ba9_row67_col9" class="data row67 col9" >59.70%</td>
+      <td id="T_49ba9_row67_col10" class="data row67 col10" >40.30%</td>
+      <td id="T_49ba9_row67_col11" class="data row67 col11" >88.06%</td>
+      <td id="T_49ba9_row67_col12" class="data row67 col12" >88.06%</td>
+    </tr>
+  </tbody>
+</table>
+
+

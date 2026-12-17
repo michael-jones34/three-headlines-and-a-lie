@@ -395,4 +395,158 @@ The results show a progression from the baseline and traditional machine learnin
 
 # 4. Results Comparison
 
-![Model predictions compared with the true answers](model_predictions.png)
+This section examines the performance of the models on the held-out test set in more detail, comparing their overall accuracy and individual predictions. It also explores patterns of agreement and disagreement between models, potential influences on performance, and the limitations of the results.
+
+## 4.1. Overall Model Performance
+
+The test accuracies presented in Section 3 show considerable variation in performance across the different modelling approaches. The baseline models achieved accuracies of 24.55% and 28.36%, compared with results ranging from 43.28% to 56.72% for the task-specific machine learning and fine-tuned language models. The frontier LLMs showed the greatest variation, with GPT-5 nano achieving 40.30%, Claude Haiku 4.5 achieving 59.70%, and GPT-6 Astra and Claude Fable 5.1 both achieving 88.06%.
+
+Figure X provides a visual comparison of the individual predictions made by each model across the 67 test quizzes. Correct predictions are shown in green and incorrect predictions in red, allowing patterns of agreement and disagreement to be identified. This illustrates that overall accuracy alone does not capture the extent to which models succeed or fail on the same examples.
+
+![Model predictions compared with the true answers](figures/model_predictions.png)
+
+Figure Y summarises the number of models that correctly identified the fabricated headline in each quiz. This provides a complementary view of the results, showing how consistently the models performed across the test set. Notably, there were no quizzes answered incorrectly by every model, while one quiz was answered correctly by all eleven models. Discussion of why this might be the case is given in the following sections.
+
+![Frequency of correct guesses across all models](figures/frequency_of_correct_guesses_across_all_models.png)
+
+## 4.2. Examples of Strong Model Performance
+
+The quiz answered correctly by all eleven models was dated **2022-12-22** and was as follows:
+
+**Lie:** New study finds eating 12 olives a day could make you a better swimmer  
+Real: Spinach causing hallucinations sparks health warning  
+Real: Demand for lemons surges as Chinese seek immunity against Covid  
+Real: Deputy dressed as Grinch gives onions to speeding drivers
+
+To a human reader, the fabricated headline appears particularly implausible compared with the three genuine headlines, which, while unusual, describe events or claims that are at least conceivable. This makes the unanimous correct prediction somewhat unsurprising. However, TF-IDF + LR has particularly limited capacity to identify this kind of absurdity. It represents text through word and phrase frequencies rather than semantic understanding, so it would not inherently recognise that a headline describes something implausible. Olives also appear nowhere else in the dataset, meaning there was no existing association with the subject that could have influenced its prediction. Nevertheless, TF-IDF assigned the correct headline a probability of 55%, its second-highest confidence across all test predictions. The features responsible for this prediction are unclear, but it demonstrates that the model could identify an apparently absurd headline despite lacking an obvious semantic mechanism for doing so.
+
+Three further quizzes were answered correctly by ten of the eleven models:
+
+**2020-01-18** – DistilBERT Concat was the only model to predict incorrectly.
+
+Real: Yamaha warns musicians not to climb in instrument cases after Ghosn escape  
+Real: Sex machine: prolific Galápagos tortoise saves his species  
+Real: 20,000 apply to be billionaire’s girlfriend, get free moon trip  
+**Lie:** Cash-strapped Men’s Wearhouse now offering free measurements of whatever the hell you want.
+
+**2021-04-15** – TF-IDF + LR was the only model to predict incorrectly.
+
+Real: The ‘Leave Britney Alone’ video was sold as an NFT for over $40,000  
+Real: France investigates secret restaurants for Paris elite  
+Real: 'World's biggest rabbit' stolen from owner's garden  
+**Lie:** Coinbase partners with Pitbull to create ‘Direct Listing Anthem’
+
+**2021-11-11** – DistilBERT Concat was the only model to predict incorrectly.
+
+Real: Man eaten by piranhas after jumping into lake to escape bees  
+**Lie:** CNN releases teaser for “Zillow debacle” special hosted by Property Brothers  
+Real: A man donated his body to science and then a company sold $500 tickets to his dissection  
+Real: Missing girl is rescued after using hand signal from TikTok
+
+The first of these examples appears to contain a relatively conspicuous fabricated headline, whereas the latter two are less immediately distinguishable. DistilBERT Concat was responsible for two of the three incorrect predictions. Given its poor overall performance as it appears to arbitrarily predict based on position alone rather than headline content, excluding this model leaves all ten remaining models correct on both of those quizzes. The remaining quiz was predicted incorrectly by TF-IDF + LR which was the second worst performing model, although its overall performance was less statistically significant than DistilBERT concat. These examples also illustrate that high agreement between models does not necessarily indicate that they are identifying fabricated content through the same reasoning.
+
+An additional observation concerns the two headlines in the test set beginning with "New study finds". The first was the quiz answered correctly by all eleven models shown above. The other, dated 2022-11-10, was also fabricated and was correctly identified by eight of the eleven models.
+
+An examination of the training data revealed nine other headlines containing the phrase "new study" in the neural network training set. Five were fabricated and four were genuine. More notably, the fabricated headlines generally began with "New study finds", whereas the genuine headlines tended to end with ", new study finds" (or a similar formulation such as "new study reveals"). Both test headlines began with "New study finds" and were fabricated.
+
+This suggests that the models may have learned an association between the phrase's position in a headline and whether it was fabricated. The fact that both test examples followed the same pattern as the fabricated training examples provides a plausible explanation for their relatively high detection rates. It also illustrates how models can exploit patterns in the dataset that may not represent meaningful indicators of factual accuracy. The observation should nevertheless be treated cautiously, given the small number of examples involved.
+
+## 4.3. Prediction Patterns and Model Behaviour
+
+The classification reports and confusion matrices showed some variation in performance across the four headline positions, although no consistent positional pattern was evident across most models. The correct predictions were distributed relatively unevenly across positions, with 19, 18, 17 and 13 correct predictions for positions 3, 1, 0 and 2 respectively. However, given the small test set and differences in the number of fabricated headlines appearing in each position, it is difficult to establish whether these variations reflect meaningful model preferences.
+
+DistilBERT Concat was the clearest exception, exhibiting a strong positional bias by concentrating its predictions on positions 0 and 3. This was consistent with its comparatively poor test accuracy and suggests that the model had overfitted on  position-dependent patterns rather than reliably identifying fabricated headline content. Other models showed less pronounced differences between positions, with no clear evidence that any particular position consistently provided an advantage.
+
+## 4.4. Confidence and Uncertainty
+
+Confidence scores provide an indication of how strongly each model favoured its predicted answer. These scores were only determined for models excluding the frontier LLMs as direct model logit outputs are not available for frontier LLMs. For the headline-level classifiers, confidence was taken as the fake-class probability assigned to the selected headline. For the quiz-level classifiers, it was the probability assigned to the predicted position among the four possible answers. Llama QLoRA confidence was derived from the relative probabilities of the four answer tokens. Although these scores all represent the model's confidence in its selected answer, they are not calculated identically. In particular, headline-level classifiers evaluate each headline independently, whereas quiz-level classifiers directly compare the four possible answers.
+
+Mean confidence was generally higher for correct predictions than incorrect ones, although the differences were relatively modest. MiniLM + LR showed the largest positive difference (7.04 percentage points), followed by DistilBERT Headline (4.39 percentage points) and Llama QLoRA (4.36 percentage points). DistilBERT Concat was the exception, with mean confidence higher for incorrect predictions by 4.02 percentage points. This is consistent with its poor overall performance and suggests that its confidence scores were not a reliable indication of whether its predictions were correct.
+
+ROC AUC was used to assess how well confidence scores distinguished correct from incorrect predictions. A value of 0.5 indicates no ability to distinguish between the two, while higher values indicate that correct predictions tend to receive higher confidence. MiniLM + LR achieved the highest ROC AUC (0.679), followed by DistilBERT Headline (0.669) and MiniLM + MLP (0.636). These results suggest some ability to distinguish more reliable predictions, but the values indicate only modest discrimination. TF-IDF + LR and Llama QLoRA both achieved 0.581, while DistilBERT Concat scored 0.356, indicating that its confidence tended to be higher for incorrect predictions. Overall, confidence provided a limited indication of prediction reliability across most models.
+
+The distributions of confidence scores provide a further illustration of these patterns, as shown below in Figure X. For TF-IDF + LR, MiniLM + LR, MiniLM + MLP and DistilBERT Headline, the highest-confidence predictions formed distinct right-hand tails, consisting entirely of correct predictions. The separation was less pronounced for MiniLM + MLP, where the tail extended only slightly beyond the main distribution. This suggests that, despite the generally modest ROC AUC scores, some models were able to identify a small number of predictions for which they had particularly strong and justified confidence. Otherwise, correct and incorrect predictions overlap quite broadly over the range of confidence for each model.
+
+![Distributions of confidences and predictions](figures/distribution_of_confidences_and_predictions.png)
+
+Expected Calibration Error (ECE) was also calculated to assess how closely confidence scores corresponded to observed prediction accuracy. Lower ECE indicates better calibration, with confidence more closely matching the proportion of correct predictions. DistilBERT Shared achieved the lowest ECE at 5.1%, followed by Llama QLoRA at 7.9% and TF-IDF + LR at 8.2%. DistilBERT Headline had the highest ECE at 22.9%, indicating the greatest discrepancy between confidence and observed accuracy. The calibration results varied across models, with some showing a tendency towards underconfidence and others overconfidence at different confidence levels.
+
+These calibration results should be interpreted cautiously. ECE was calculated using only 67 test predictions per model, and dividing these into confidence bins resulted in relatively few observations in some bins. Consequently, the estimates are sensitive to individual predictions and the choice of bin boundaries. Furthermore, differences in how confidence was generated across model architectures make direct comparisons of calibration less straightforward. The results therefore provide an indication of confidence behaviour on this test set rather than strong evidence that one model is inherently better calibrated than another.
+
+## 4.5. Discussion and Limitations
+
+The results demonstrate that most modelling approaches were able to identify fabricated headlines substantially more accurately than random guessing. Excluding DistilBERT Concat, every model achieved an accuracy well above the uniform random baseline of 24.55%, including the relatively simple TF-IDF + LR classifier at 43.28%. This suggests that the dataset contains patterns that can be exploited to distinguish fabricated from genuine headlines, even without particularly complex models. The experiments and subsequent investigation did not establish precisely which features or patterns account for this performance, with the exception of the phrase "New study finds", which was identified as a possible dataset-specific indicator that may have influenced some predictions.
+
+The results also show that increasing model complexity did not consistently translate into better performance. Traditional machine learning and smaller neural network approaches generally achieved similar accuracies, with sentence embeddings providing some improvement over TF-IDF + LR. MiniLM + MLP did not achieve a comparable improvement over the underlying MiniLM + LR classifier. The DistilBERT experiments further demonstrated the importance of model architecture and task formulation. Headline-level classification and the shared scoring approach achieved broadly comparable results, while the concatenated headline approach performed considerably worse. The shared scorer achieved the best accuracy of the three configurations, suggesting that scoring headlines individually while training on complete quizzes was more effective in this case. Llama 3.2 3B, fine-tuned using QLoRA, achieved higher accuracy than the other task-specific models.
+
+The frontier LLM results showed the largest variation in performance. GPT-6 Astra and Claude Fable 5.1 achieved the highest overall accuracy at 88.06%, substantially outperforming the other models. However, this result requires an important qualification when considered alongside the dates of the headlines. The stated training data cut-off for GPT-6 Astra was 30th April 2026, while that for Claude Fable 5.1 was June 2026. When evaluated on the seven quizzes dated after the respective cut-offs, their accuracies fell to 28.57% (2/7) and 42.86% (3/7), respectively. This sharp reduction raises the possibility that their high overall performance was partly attributable to familiarity with headlines encountered during training, rather than solely to an ability to identify fabricated content. Although this does not establish training data leakage, the results are consistent with that possibility and warrant caution when interpreting the overall accuracy figures. The post-cut-off sample is very small, however, and differences in the characteristics or difficulty of these quizzes could also have influenced performance.
+
+Several other limitations should be considered when interpreting the findings. Firstly, the dataset contained 337 quizzes, with only 67 used for final testing. Consequently, each individual prediction had a noticeable effect on overall accuracy, and relatively small differences between models may not represent meaningful differences in their underlying capabilities. The results also reflect performance on this particular dataset and task, rather than establishing how well the models would generalise to other sources or types of fabricated content.
+
+There were also limitations in the frontier LLM evaluation. Each model was evaluated only once on the test set, meaning that the reported accuracies may be affected by stochastic variation and should not be treated as averages across repeated evaluations. In addition, the evaluation did not systematically compare inference costs or latency, which would be relevant when considering their practical use.
+
+Finally, confidence and calibration results were based on the same relatively small test set. The differences observed between models should therefore be treated as indicative rather than conclusive, particularly given the differences in how confidence was generated across architectures. 
+
+Overall, the experiments demonstrate that a range of machine learning approaches can identify fabricated headlines substantially more accurately than random guessing on this dataset. Frontier LLMs achieved particularly high overall accuracy, but the sharp reduction in performance on post-cut-off quizzes raises questions about the extent to which this reflects generalisable capability rather than potential familiarity with the evaluation data. Further evaluation using larger, independently collected datasets and headlines published after model training would be necessary to investigate this distinction.
+
+# 5. Application
+
+The following section details the underlying rationale and design decisions behind the user facing web application where humans can play the Three Headlines and a Lie game over multiple quizzes from the evaluation test set and ultimately compare their performance against the ML models.
+
+## 5.1. Purpose and design objectives
+
+The application was designed to extend the offline modelling and evaluation work into an interactive format, allowing users to attempt the same headline classification task as the evaluated models. Rather than simply presenting the model results, the intention was to provide a straightforward way for people to participate in the task themselves and see how their performance compares.
+
+A further objective was to collect human performance data to provide an additional point of comparison against the models. Score submission is optional, allowing users to contribute anonymously towards an aggregate human accuracy statistic or, alternatively, submit a score to a public community leaderboard using display initials. This provides an opportunity to build a larger dataset of human performance while allowing users to choose whether their results are publicly displayed.
+
+The interface was therefore designed around a simple gameplay loop, with immediate feedback on answers, clear presentation of progress and results, and minimal barriers to participation. Additional features, including links to the original headline sources, social sharing and explanations of the benchmark models, provide further context without complicating the core quiz experience.
+
+## 5.2. Application architecture and implementation
+
+The application was developed using Next.js and React, with TypeScript for application logic and Tailwind CSS for styling. It is configured as a static web application and hosted on Vercel, with the majority of its functionality, including quiz presentation, answer validation, scoring and interface state management, handled directly within the user's browser.
+
+Quiz content is stored in a JSON file containing the 67 questions from the evaluation test set, together with the headline source links required by the application. The benchmark accuracies from the modelling work are stored separately in a second JSON file and loaded by the application to populate the results comparison. This approach keeps the web application independent of the underlying Python modelling pipeline, with no requirement to run or host machine learning models as part of the application itself.
+
+Supabase, a hosted PostgreSQL database service, provides the persistent storage required for optional score contributions and the community leaderboard. Following a game, submissions are sent directly from the browser to the database, where they remain pending manual approval before being included in the aggregate human performance statistic or public leaderboard. The application also retrieves approved results from the database to populate these features. Supabase is not required for the core gameplay, allowing the quiz to remain functional independently of the score submission and leaderboard functionality. The overall architecture is shown below in Figure X.
+
+```mermaid
+flowchart LR
+    User[Player]
+
+    subgraph Vercel["Vercel — Static Hosting"]
+        Frontend["Exported Frontend<br/>Next.js / React / TypeScript"]
+        QuizData["Static Quiz Data<br/>app_quizzes.json<br/>67 questions"]
+    end
+
+    subgraph Browser["User's Browser"]
+        App["Web Application<br/>Game Logic and UI"]
+        Benchmarks["Bundled Model Results<br/>model_results.json<br/>12 benchmark accuracies"]
+    end
+
+    Supabase[("Supabase<br/>PostgreSQL Database")]
+
+    User <-->|Play quiz and view results| App
+
+    Frontend -->|Serves application files| App
+    QuizData -->|Fetched at runtime| App
+    Frontend -.->|Includes at build time| Benchmarks
+
+    App -->|Optional score submissions| Supabase
+    Supabase -->|Approved human statistics<br/>and leaderboard entries| App
+```
+
+Development was undertaken using an AI-assisted coding approach, with Claude Sonnet 4.5 and Gemini 3.8 used through the Antigravity CLI. Implementation proceeded iteratively, with the application developed and refined through successive coding tasks and reviews. This included the initial gameplay functionality, subsequent additions such as persistent scoring and the community leaderboard, and further refinements to the interface and underlying implementation.
+
+## 5.3. Gameplay and user interface
+
+The user interface was designed to make the quiz straightforward to understand and play, while providing sufficient feedback and supporting information to make the experience engaging. The application is structured around a series of screens covering the introduction, gameplay, score submission and results, with the main interaction focused on presenting four headlines and allowing the player to identify the fabricated one. Particular attention was given to making answer feedback immediate and visually clear, while keeping transitions between questions smooth and avoiding unnecessary interruptions to gameplay.
+
+### 5.3.1. Landing page
+
+The landing page provides an introduction to the game and acts as the main entry point to the application. It briefly explains the objective of identifying fabricated headlines amongst genuine news headlines, credits Morning Brew as the source of the original headlines, and provides links to the author's LinkedIn and GitHub profiles. The total number of available questions and the minimum number required to complete a game are also displayed, establishing what users can expect before starting.
+
+A collapsible 'About this project' section provides additional background on the dataset and the associated modelling work. This allows interested users to explore the context behind the game without making the initial introduction unnecessarily lengthy or distracting from the primary action. The landing page also provides direct access to the community leaderboard, allowing returning users to view approved scores without having to play another game.
+
+The layout and information hierarchy are illustrated in Figure X, which shows the landing page and its principal elements.
+
+[Insert Figure X here: Screenshot of the landing page, preferably with the 'About this project' section expanded to show the additional background information.]

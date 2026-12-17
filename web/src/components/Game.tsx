@@ -152,6 +152,9 @@ export default function Game() {
   const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>([]);
   const [leaderboardHasNext, setLeaderboardHasNext] = useState(false);
   const [leaderboardStatus, setLeaderboardStatus] = useState<LeaderboardStatus>("idle");
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+  const shareFeedbackTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   const [fadeState, setFadeState] = useState<"in" | "out">("in");
   const [questionFadeState, setQuestionFadeState] = useState<"in" | "out">("in");
@@ -184,6 +187,7 @@ export default function Game() {
       if (questionFadeTimerRef.current) clearTimeout(questionFadeTimerRef.current);
       if (questionHeightRafRef.current) cancelAnimationFrame(questionHeightRafRef.current);
       if (questionCleanupTimerRef.current) clearTimeout(questionCleanupTimerRef.current);
+      if (shareFeedbackTimerRef.current) clearTimeout(shareFeedbackTimerRef.current);
       resetQuestionContainerStyles();
     };
   }, []);
@@ -405,8 +409,44 @@ export default function Game() {
     setLeaderboardEntries([]);
     setLeaderboardHasNext(false);
     setLeaderboardStatus("idle");
+    if (shareFeedbackTimerRef.current) {
+      clearTimeout(shareFeedbackTimerRef.current);
+      shareFeedbackTimerRef.current = null;
+    }
+    setShareMenuOpen(false);
+    setShareFeedback(null);
     isSubmittingRef.current = false;
     setScreen("playing");
+  }
+
+  function showShareFeedback(message: string) {
+    if (shareFeedbackTimerRef.current) {
+      clearTimeout(shareFeedbackTimerRef.current);
+    }
+    setShareFeedback(message);
+    shareFeedbackTimerRef.current = setTimeout(() => {
+      setShareFeedback(null);
+      shareFeedbackTimerRef.current = null;
+    }, 3000);
+  }
+
+  async function copyShareMessage(text: string, successMessage: string) {
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.writeText === "function"
+    ) {
+      try {
+        await navigator.clipboard.writeText(text);
+        showShareFeedback(successMessage);
+        return;
+      } catch {
+        showShareFeedback("Unable to copy to clipboard.");
+        return;
+      }
+    }
+
+    showShareFeedback("Clipboard copying is not supported in this browser.");
   }
 
   function chooseAnswer(selectedIndex: number, quiz: Quiz) {
@@ -750,7 +790,7 @@ export default function Game() {
               </p>
 
               <p className="mt-3 text-[#18283D]/80 leading-relaxed">
-                Now it's your turn. Play the quizzes, test your own ability to spot
+                Now it&apos;s your turn. Play the quizzes, test your own ability to spot
                 fabricated headlines, and see how your performance compares with
                 the models.
               </p>
@@ -765,6 +805,31 @@ export default function Game() {
   if (screen === "submit") {
     const alreadySettled =
       submitStatus === "submitted" || submitStatus === "duplicate";
+    const shareUrl = "https://three-headlines-and-a-lie.vercel.app/";
+    const shareText = `I scored ${correctCount}/${answerHistory.length} playing Three Headlines and a Lie. Think you can beat me?`;
+    const fullShareMessage = `${shareText}\n\n${shareUrl}`;
+    const shareLinks = [
+      {
+        label: "LinkedIn",
+        href: `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`,
+      },
+      {
+        label: "Facebook",
+        href: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`,
+      },
+      {
+        label: "X",
+        href: `https://x.com/intent/tweet?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(shareUrl)}`,
+      },
+      {
+        label: "Threads",
+        href: `https://www.threads.net/intent/post?text=${encodeURIComponent(fullShareMessage)}`,
+      },
+      {
+        label: "WhatsApp",
+        href: `https://wa.me/?text=${encodeURIComponent(fullShareMessage)}`,
+      },
+    ];
 
     return (
       <main className="min-h-screen bg-[#FAF7F0] px-4 py-10 text-[#18283D]">
@@ -783,6 +848,58 @@ export default function Game() {
             <p className="mt-1 text-sm text-[#18283D]/80">
               {correctCount} correct out of {answerHistory.length} questions
             </p>
+          </div>
+
+          <div className="mt-4">
+            <button
+              type="button"
+              aria-expanded={shareMenuOpen}
+              aria-controls="share-menu"
+              onClick={() => setShareMenuOpen((open) => !open)}
+              className="rounded-xl border border-[#18283D]/30 px-4 py-2 text-sm font-semibold text-[#18283D] transition-colors duration-150 hover:bg-[#F2ECE1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#18283D] focus-visible:ring-offset-2 motion-reduce:transition-none"
+            >
+              Share your result
+            </button>
+
+            {shareMenuOpen && (
+              <div
+                id="share-menu"
+                className="mt-3 rounded-xl border border-[#E5DFD5] bg-[#FAF7F0] p-3"
+              >
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {shareLinks.map((item) => (
+                    <a
+                      key={item.label}
+                      href={item.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-lg border border-[#18283D]/20 bg-white px-3 py-2 text-center text-sm font-medium text-[#18283D] transition-colors duration-150 hover:bg-[#F2ECE1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#18283D] motion-reduce:transition-none"
+                    >
+                      {item.label}
+                    </a>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyShareMessage(
+                        fullShareMessage,
+                        "Result and link copied to clipboard.",
+                      )
+                    }
+                    className="rounded-lg border border-[#18283D]/20 bg-white px-3 py-2 text-center text-sm font-medium text-[#18283D] transition-colors duration-150 hover:bg-[#F2ECE1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#18283D] motion-reduce:transition-none"
+                  >
+                    Copy link
+                  </button>
+                </div>
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="mt-2 min-h-[1.25rem] text-xs text-[#18283D]/80"
+                >
+                  {shareFeedback ?? ""}
+                </p>
+              </div>
+            )}
           </div>
 
           {!alreadySettled && (

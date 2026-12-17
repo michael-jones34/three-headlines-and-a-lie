@@ -794,6 +794,17 @@ export default function Game() {
                 fabricated headlines, and see how your performance compares with
                 the models.
               </p>
+
+              <p className="mt-3 text-sm text-[#18283D]/70">
+                <a
+                  href="https://github.com/michael-jones34/three-headlines-and-a-lie"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-[#18283D] underline underline-offset-2 transition-colors duration-150 hover:text-[#C6534B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#18283D] motion-reduce:transition-none"
+                >
+                  View the project on GitHub
+                </a>
+              </p>
             </div>
           </details>
         </div>

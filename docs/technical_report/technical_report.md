@@ -36,7 +36,7 @@ The new endpoint returns editions in batches of 10, using cursor-based paginatio
 
 The underlying edition metadata remains broadly consistent with the previous structure, retaining fields including `_id`, `slug`, `subjectLine` and `previewText`. However, the publication date field has changed from `date` to `publishDate`, and a `dateLabel` field has been added.
 
-The new endpoint therefore retains the information needed to identify editions and construct their corresponding issue URLs. However, the existing ingestion implementation is no longer compatible with the new endpoint and response structure. The original implementation has been retained unchanged as there is no need for it to be updated for the purposes of this project at this stage, but it is noted that `scripts/ingestion.py` will no longer work as shown in this repo.
+The new endpoint therefore retains the information needed to identify editions and construct their corresponding issue URLs. However, the existing ingestion implementation is no longer compatible with the new endpoint and response structure. The original implementation has been retained unchanged as there is no need for it to be updated for the purposes of this project at this stage, but it is noted that `scripts/ingestion.py` will no longer work as shown in this repo. This primarily affects the issue identification, once a URL is identified then everything downstream of scraping the Markdown text would remain unchanged.
 
 </div>
 
@@ -327,7 +327,7 @@ Unlike the concatenated approach, the headlines were not processed jointly throu
 
 This approach achieved an accuracy of **49.25%** (33 out of 67 quizzes) on the held-out test set, with the best validation loss occurring during the first epoch. The shared scoring architecture also produced predictions across a more balanced distribution of headline positions than the concatenated approach.
 
-## 3.7. Fine-tuned Decoder-only Transformer (Llama 3.2 3B)
+## 3.7. Fine-tuned Decoder-only Transformer (Llama 3.2 3B + QLoRA)
 
 Llama 3.2 3B was selected as an open-weight, decoder-only autoregressive language model, providing an opportunity to investigate a generative approach to the fabricated-headline detection task. Unlike the encoder-only models, which were trained to classify headlines, Llama was fine-tuned to identify the fabricated headline from a natural-language prompt containing all four headlines in a quiz.
 
@@ -371,25 +371,25 @@ GPT-6 Astra and Claude Fable 5.1 achieved the highest accuracy, both correctly i
 
 ## 3.9. Summary of Modelling Results
 
-Following the dataset corrections described in Section 2.4.2, all models were retrained or re-evaluated using the corrected dataset. The results reported throughout this section use the corrected dataset and represent the final results for each model. The resulting accuracies were generally close to those obtained before the corrections, with differences small enough to fall within the variation observed between runs. The only model which displayed different behaviour on samples where data was affected was GPT-5 nano which changed its prediction from incorrect to correct on instances where the number truncation at the start of the headline was fixed. 
+Following the dataset corrections described in Section 2.4.2, all models were retrained or re-evaluated using the corrected dataset. The results reported throughout this section use the corrected dataset and represent the final results for each model. The resulting accuracies were generally close to those obtained before the corrections, with differences small enough to fall within the variation observed between runs. The only model which displayed different behaviour on samples where data was affected was GPT-5 nano, which changed its prediction from incorrect to correct on instances where the number truncation at the start of the headline was fixed.
 
-Table X summarises the test accuracy achieved by each approach on the held-out test set.
+Table X summarises the test accuracy achieved by each approach on the held-out test set. The table also includes 95% Wilson score confidence intervals for the observed accuracies, providing an indication of the uncertainty associated with each estimate given the test set size. These intervals should be interpreted as approximate, particularly given the chronological allocation of the test set.
 
-| Approach | Model | Test accuracy |
-|---|---|---:|
-| Baseline | Uniform random | 24.55% |
-| Baseline | Majority position | 28.36% |
-| Logistic Regression | TF-IDF | 43.28% |
-| Logistic Regression | MiniLM sentence embeddings | 47.76% |
-| Neural network | MiniLM + MLP | 46.27% |
-| Encoder-only transformer | DistilBERT Headline | 46.27% |
-| Encoder-only transformer | DistilBERT Concat | 28.36% |
-| Encoder-only transformer | DistilBERT Shared | 49.25% |
-| Decoder-only transformer | Llama 3.2 3B QLoRA | 56.72% |
-| Frontier LLM | GPT-5 nano | 40.30% |
-| Frontier LLM | GPT-6 Astra | 88.06% |
-| Frontier LLM | Claude Haiku 4.5 | 59.70% |
-| Frontier LLM | Claude Fable 5.1 | 88.06% |
+| Approach | Model | Test accuracy | 95% confidence interval |
+|---|---|:---:|:---:|
+| Baseline | Uniform random | 24.55% | N/A |
+| Baseline | Majority position | 28.36% | 18.97%–40.09% |
+| Logistic Regression | TF-IDF + LR | 43.28% | 32.10%–55.19% |
+| Logistic Regression | MiniLM + LR | 47.76% | 36.25%–59.51% |
+| Neural network | MiniLM + MLP | 46.27% | 34.86%–58.08% |
+| Encoder-only transformer | DistilBERT Headline | 46.27% | 34.86%–58.08% |
+| Encoder-only transformer | DistilBERT Concat | 28.36% | 18.97%–40.09% |
+| Encoder-only transformer | DistilBERT Shared | 49.25% | 37.65%–60.94% |
+| Decoder-only transformer | Llama 3.2 3B + QLoRA | 56.72% | 44.81%–67.90% |
+| Frontier LLM | GPT-5 nano | 40.30% | 29.39%–52.26% |
+| Frontier LLM | GPT-6 Astra | 88.06% | 78.17%–93.82% |
+| Frontier LLM | Claude Haiku 4.5 | 59.70% | 47.74%–70.61% |
+| Frontier LLM | Claude Fable 5.1 | 88.06% | 78.17%–93.82% |
 
 The results show a progression from the baseline and traditional machine learning approaches through to the more capable language models, although performance varied considerably between architectures and individual models. The highest accuracy was achieved by GPT-6 Astra and Claude Fable 5.1, both achieving 88.06% on the held-out test set. The following section examines these results in greater detail and compares the relative strengths and limitations of the different approaches.
 
@@ -400,6 +400,8 @@ This section examines the performance of the models on the held-out test set in 
 ## 4.1. Overall Model Performance
 
 The test accuracies presented in Section 3 show considerable variation in performance across the different modelling approaches. The baseline models achieved accuracies of 24.55% and 28.36%, compared with results ranging from 43.28% to 56.72% for the task-specific machine learning and fine-tuned language models. The frontier LLMs showed the greatest variation, with GPT-5 nano achieving 40.30%, Claude Haiku 4.5 achieving 59.70%, and GPT-6 Astra and Claude Fable 5.1 both achieving 88.06%.
+
+The confidence intervals provide some context for the differences between models. In particular, the intervals overlap considerably for many of the traditional machine learning and smaller neural network approaches, making it difficult to draw firm conclusions about relatively small differences in their observed accuracies. The higher accuracies achieved by GPT-6 Astra and Claude Fable 5.1 are more clearly separated from those of the other approaches.
 
 Figure X provides a visual comparison of the individual predictions made by each model across the 67 test quizzes. Correct predictions are shown in green and incorrect predictions in red, allowing patterns of agreement and disagreement to be identified. This illustrates that overall accuracy alone does not capture the extent to which models succeed or fail on the same examples.
 
@@ -475,19 +477,21 @@ These calibration results should be interpreted cautiously. ECE was calculated u
 
 ## 4.5. Discussion and Limitations
 
-The results demonstrate that most modelling approaches were able to identify fabricated headlines substantially more accurately than random guessing. Excluding DistilBERT Concat, every model achieved an accuracy well above the uniform random baseline of 24.55%, including the relatively simple TF-IDF + LR classifier at 43.28%. This suggests that the dataset contains patterns that can be exploited to distinguish fabricated from genuine headlines, even without particularly complex models. The experiments and subsequent investigation did not establish precisely which features or patterns account for this performance, with the exception of the phrase "New study finds", which was identified as a possible dataset-specific indicator that may have influenced some predictions.
+The results demonstrate that most modelling approaches were able to identify fabricated headlines substantially more accurately than random guessing. Excluding DistilBERT Concat, every model achieved an accuracy well above the uniform random baseline of 24.55%, including the relatively simple TF-IDF + LR classifier at 43.28%. This suggests that the dataset contains patterns that can be exploited, even without particularly complex models. The experiments and subsequent investigation did not establish precisely which features or patterns account for this performance, with the exception of the phrase "New study finds", which was identified as a possible dataset-specific indicator that may have influenced some predictions.
 
-The results also show that increasing model complexity did not consistently translate into better performance. Traditional machine learning and smaller neural network approaches generally achieved similar accuracies, with sentence embeddings providing some improvement over TF-IDF + LR. MiniLM + MLP did not achieve a comparable improvement over the underlying MiniLM + LR classifier. The DistilBERT experiments further demonstrated the importance of model architecture and task formulation. Headline-level classification and the shared scoring approach achieved broadly comparable results, while the concatenated headline approach performed considerably worse. The shared scorer achieved the best accuracy of the three configurations, suggesting that scoring headlines individually while training on complete quizzes was more effective in this case. Llama 3.2 3B, fine-tuned using QLoRA, achieved higher accuracy than the other task-specific models.
+The results also show that increasing model complexity did not consistently translate into better performance. Traditional machine learning and smaller neural network approaches generally achieved similar accuracies, with sentence embeddings providing some improvement over TF-IDF + LR. MiniLM + MLP did not achieve a comparable improvement over the underlying MiniLM + LR classifier. The DistilBERT experiments further demonstrated the importance of model architecture and task formulation. Headline-level classification and the shared scoring approach achieved broadly comparable results, while the concatenated headline approach performed considerably worse. The shared scorer achieved the best accuracy of the three configurations, suggesting that scoring headlines individually while training on complete quizzes may have led to better performance, but this cannot be definitively concluded given the small dataset. Llama 3.2 3B, fine-tuned using QLoRA, achieved higher accuracy than the other task-specific models.
+
+The evaluation did not include baseline assessments of the pretrained transformer models before task-specific fine-tuning. Consequently, it is not possible to establish how much of the observed performance was attributable to fine-tuning itself, as opposed to capabilities or information already present in the pretrained models. For the generative Llama 3.2 3B model, evaluating the pretrained model on the same task before QLoRA fine-tuning would have provided a useful direct comparison. For DistilBERT, a comparable investigation would require evaluating the pretrained encoder with a separately trained prediction head, without updating the encoder weights. These comparisons could have helped establish the contribution of task-specific fine-tuning, although they would not necessarily establish whether any existing capabilities resulted from exposure to relevant information during pretraining.
 
 The frontier LLM results showed the largest variation in performance. GPT-6 Astra and Claude Fable 5.1 achieved the highest overall accuracy at 88.06%, substantially outperforming the other models. However, this result requires an important qualification when considered alongside the dates of the headlines. The stated training data cut-off for GPT-6 Astra was 30th April 2026, while that for Claude Fable 5.1 was June 2026. When evaluated on the seven quizzes dated after the respective cut-offs, their accuracies fell to 28.57% (2/7) and 42.86% (3/7), respectively. This sharp reduction raises the possibility that their high overall performance was partly attributable to familiarity with headlines encountered during training, rather than solely to an ability to identify fabricated content. Although this does not establish training data leakage, the results are consistent with that possibility and warrant caution when interpreting the overall accuracy figures. The post-cut-off sample is very small, however, and differences in the characteristics or difficulty of these quizzes could also have influenced performance.
 
-Several other limitations should be considered when interpreting the findings. Firstly, the dataset contained 337 quizzes, with only 67 used for final testing. Consequently, each individual prediction had a noticeable effect on overall accuracy, and relatively small differences between models may not represent meaningful differences in their underlying capabilities. The results also reflect performance on this particular dataset and task, rather than establishing how well the models would generalise to other sources or types of fabricated content.
+Several other limitations should be considered when interpreting the findings. Firstly, the dataset contained 337 quizzes, with only 67 used for final testing. A single prediction therefore has a noticeable effect on overall accuracy, and relatively small differences between models should not necessarily be interpreted as meaningful differences in their underlying capabilities. This is reflected in the considerable overlap between confidence intervals, especially for models with accuracies towards the middle of the observed range. Furthermore, because the test set was allocated chronologically rather than randomly sampled from a broader population, the intervals should be treated as approximate indicators of uncertainty rather than definitive measures of expected performance on future data. The results also reflect performance on this particular dataset and task, rather than establishing how well the models would generalise to other sources or types of fabricated content.
 
 There were also limitations in the frontier LLM evaluation. Each model was evaluated only once on the test set, meaning that the reported accuracies may be affected by stochastic variation and should not be treated as averages across repeated evaluations. In addition, the evaluation did not systematically compare inference costs or latency, which would be relevant when considering their practical use.
 
 Finally, confidence and calibration results were based on the same relatively small test set. The differences observed between models should therefore be treated as indicative rather than conclusive, particularly given the differences in how confidence was generated across architectures. 
 
-Overall, the experiments demonstrate that a range of machine learning approaches can identify fabricated headlines substantially more accurately than random guessing on this dataset. Frontier LLMs achieved particularly high overall accuracy, but the sharp reduction in performance on post-cut-off quizzes raises questions about the extent to which this reflects generalisable capability rather than potential familiarity with the evaluation data. Further evaluation using larger, independently collected datasets and headlines published after model training would be necessary to investigate this distinction.
+Overall, the experiments demonstrate that a range of machine learning approaches can identify fabricated headlines substantially more accurately than random guessing on this dataset, even taking into account the lower bound of the confidence intervals. Frontier LLMs achieved particularly high overall accuracy, but the sharp reduction in performance on post-cut-off quizzes raises questions about the extent to which this reflects generalisable capability rather than potential familiarity with the evaluation data. Further evaluation using larger, independently collected datasets and headlines published after model training would be necessary to investigate this distinction.
 
 # 5. Application
 
@@ -497,7 +501,7 @@ The following section details the underlying rationale and design decisions behi
 
 The application was designed to extend the offline modelling and evaluation work into an interactive format, allowing users to attempt the same headline classification task as the evaluated models. Rather than simply presenting the model results, the intention was to provide a straightforward way for people to participate in the task themselves and see how their performance compares.
 
-A further objective was to collect human performance data to provide an additional point of comparison against the models. Score submission is optional, allowing users to contribute anonymously towards an aggregate human accuracy statistic or, alternatively, submit a score to a public community leaderboard using display initials. This provides an opportunity to build a larger dataset of human performance while allowing users to choose whether their results are publicly displayed.
+A further objective was to collect human performance data to provide an additional point of comparison against the models. Score submission is optional, allowing users to contribute anonymously towards an aggregate human accuracy statistic or, alternatively, submit a score to a public community leaderboard using display initials. This provides an opportunity to build a larger dataset of human performance while allowing users to choose whether their results are publicly displayed. A public leaderboard was seen as a competitive incentive for players.
 
 The interface was therefore designed around a simple gameplay loop, with immediate feedback on answers, clear presentation of progress and results, and minimal barriers to participation. Additional features, including links to the original headline sources, social sharing and explanations of the benchmark models, provide further context without complicating the core quiz experience.
 
@@ -535,7 +539,9 @@ flowchart LR
     Supabase -->|Approved human statistics<br/>and leaderboard entries| App
 ```
 
-Development was undertaken using an AI-assisted coding approach, with Claude Sonnet 4.5 and Gemini 3.8 used through the Antigravity CLI. Implementation proceeded iteratively, with the application developed and refined through successive coding tasks and reviews. This included the initial gameplay functionality, subsequent additions such as persistent scoring and the community leaderboard, and further refinements to the interface and underlying implementation.
+Development was undertaken using an AI-assisted coding approach, with Claude Sonnet 4.6 and Gemini 3.8 Flash used through the Antigravity CLI. Implementation proceeded iteratively, with the application developed and refined through successive coding tasks and reviews. This included the initial gameplay functionality, subsequent additions such as persistent scoring and the community leaderboard, and further refinements to the interface and underlying implementation.
+
+Following implementation, the codebase was also subjected to a separate code review using Claude Sonnet 4.6 in a new Antigravity CLI conversation. This provided an independent assessment of the implementation, with the review findings documented in the project repository for reference.
 
 ## 5.3. Gameplay and user interface
 
@@ -545,8 +551,114 @@ The user interface was designed to make the quiz straightforward to understand a
 
 The landing page provides an introduction to the game and acts as the main entry point to the application. It briefly explains the objective of identifying fabricated headlines amongst genuine news headlines, credits Morning Brew as the source of the original headlines, and provides links to the author's LinkedIn and GitHub profiles. The total number of available questions and the minimum number required to complete a game are also displayed, establishing what users can expect before starting.
 
-A collapsible 'About this project' section provides additional background on the dataset and the associated modelling work. This allows interested users to explore the context behind the game without making the initial introduction unnecessarily lengthy or distracting from the primary action. The landing page also provides direct access to the community leaderboard, allowing returning users to view approved scores without having to play another game.
+A collapsible 'About this project' section provides additional background on the dataset and the associated modelling work, as well as a link to the GitHub repo for the project. This allows interested users to explore the context behind the game without making the initial introduction unnecessarily lengthy or distracting from the primary action. The landing page also provides direct access to the community leaderboard, allowing returning users to view approved scores without having to play another game.
 
 The layout and information hierarchy are illustrated in Figure X, which shows the landing page and its principal elements.
 
-[Insert Figure X here: Screenshot of the landing page, preferably with the 'About this project' section expanded to show the additional background information.]
+![Landing page](figures/landing_page.png)
+
+### 5.3.2. Question presentation and interaction
+
+The gameplay screen presents four headlines for each question, with the player required to identify the fabricated headline. The headlines are displayed in their original order within the source dataset, while the questions themselves are shuffled between games to provide variation in the sequence presented to each player. This allows the same evaluation test set to be reused without presenting every game in an identical order.
+
+Players select an answer by clicking the corresponding headline. Once selected, the answer is locked and immediate feedback is provided through colour coding: the correct headline is highlighted in green, while an incorrect selection is highlighted in red. The player can therefore see both whether their selection was correct and which headline was fabricated. Links to the original article for genuine headlines and the associated GIF for fabricated ones are revealed and displayed below each headline after an answer is selected. This gives players the option to explore the source material should they wish.
+
+A progress indicator and running score are displayed throughout gameplay, allowing players to track their progress and performance. A game consists of a minimum of ten questions, after which players can either finish and proceed to their results or continue answering questions, up to the full set of 67. This provides a relatively short route through the game while allowing users to complete more questions if they wish.
+
+Figure X shows the gameplay interface before an answer has been selected, while Figure Y illustrates the feedback displayed after an answer has been submitted.
+
+![Question before answering](figures/question_before_answering.png)
+
+![Question after answering](figures/question_after_answering.png)
+
+## 5.4. Score submission and community participation
+
+Following gameplay, users are presented with the option to contribute their results to the human performance dataset. This is optional, allowing users to proceed directly to their results without submitting a score. Two forms of contribution are supported. Users can submit their score anonymously to contribute towards the aggregate human accuracy statistic, or provide initials (limited to three characters) to have their result considered for inclusion in the public community leaderboard. Restricting entries to three characters limits the scope for inappropriate or malicious display names while keeping the leaderboard format simple.
+
+Submissions are stored in the Supabase database with a pending status and require manual approval before being included in the aggregate statistic or displayed on the leaderboard. This moderation step provides some control over the quality of submitted data and prevents unreviewed scores from immediately affecting the publicly displayed results.
+
+The community leaderboard is displayed on the final results page, showing approved player scores and allowing users to compare their performance with other participants. It is also accessible directly from the landing page, which means that players can return once their submission has been approved and view the leaderboard without having to complete another game.
+
+Figure X shows the score submission interface, including the options for anonymous contribution and leaderboard participation. The leaderboard itself (as accessed from the landing page) is shown in Figure Y.
+
+![Score submission screen](figures/score_submission_screen.png)
+
+![Community leaderboard](figures/community_leaderboard.png)
+
+## 5.5. Results and model comparison
+
+At the end of a game, the results screen presents the player's final score as the number of correct answers out of the questions attempted, together with their percentage accuracy. The player's performance is then compared against the benchmark results from the modelling work, with the 11 evaluated models plus random baseline and the aggregate human accuracy statistic presented in a ranked table. This allows users to see how their performance compares with the different modelling approaches. There is also a link to a popup page which gives brief descriptions of the different modelling approaches giving users some additional context.
+
+The performance comparison is based on accuracy, with the models ordered from highest to lowest alongside the human result.  The comparison is intended as an accessible presentation of the evaluation results rather than a strictly like-for-like assessment, since individual players may complete different numbers of questions and the human aggregate is based on submitted scores. The results screen also provides access to the community leaderboard and an option to play again.
+
+The results interface is shown in Figure X, including the player's score and the comparison against the benchmark models. A section of the model explanation page is shown in Figure Y.
+
+![Results screen](figures/results_screen.png)
+
+![Model explanation](figures/what_are_these_models.png)
+
+## 5.6. Interface design and accessibility
+
+The visual design uses a restrained editorial style, with a warm colour palette and typography combining Source Serif 4 and Geist. The intention was to give the application a distinctive appearance suited to its news-headline subject matter, while keeping the content itself clear and easy to read. The gameplay screen uses a centred content area, with the headline options presented as distinct, clearly identifiable selections.
+
+The application is responsive, adapting its layout to different screen sizes so that it remains usable on both desktop and mobile devices. Transitions between screens and questions provide visual continuity without interrupting the gameplay flow. Accessibility was also considered in the implementation, including semantic interface elements, appropriate ARIA attributes and support for reduced-motion preferences. These measures help make the application more usable across different devices and user requirements.
+
+## 5.7. Testing
+
+Automated testing was used to check the core application logic, with 42 unit tests covering the gameplay and scoring functionality. These comprised 18 tests for game logic, including question selection and answer handling, and 24 tests covering scoring functionality, including the handling of score submissions and leaderboard data. The tests provide checks on the behaviour of these components independently of the user interface.
+
+Additional development checks included linting and TypeScript validation, both of which passed. These helped identify implementation issues and maintain consistency across the application.
+
+Testing was primarily focused on the underlying logic rather than automated validation of the complete user experience. No browser-based end-to-end tests were implemented, so the full sequence of interactions across the application was not covered by an automated test suite. The application also does not currently have a continuous integration pipeline. Consequently, although the core game and scoring functionality have automated test coverage, this does not constitute exhaustive verification of the application across different browsers, devices and usage scenarios. Given the scope and intended purpose of the application as a portfolio project, this level of testing was considered proportionate, although more extensive browser-based testing and automated integration would be appropriate for a production application.
+
+# 6. Potential Extensions
+
+The project provides a foundation for several areas of further development, particularly through expanding the dataset and improving the repeatability of model training and evaluation. The following sections outline potential extensions to the data ingestion process, modelling pipeline and analysis of model behaviour.
+
+## 6.1. Data Collection and Ingestion
+
+The dataset could be expanded through continuous ingestion of new quizzes as they are published. This would provide additional training and evaluation data while retaining the characteristics of the original game, avoiding other means of expanding the dataset such as artificially generating fabricated headlines or developing a new search method for unusual headlines. As previously mentioned, the archive API has since been updated, rendering part of the ingestion method developed for this project incompatible with its current implementation. Adapting the existing process to the updated API would therefore be a necessary first step towards resuming data collection.
+
+Beyond this, the ingestion process could be developed into a more robust and automated pipeline, allowing new quiz data to be collected and incorporated with minimal manual intervention. This would support the ongoing expansion of the dataset and provide a basis for periodically retraining and evaluating the models as additional data becomes available.
+
+## 6.2. Model Training and Evaluation
+
+The modelling pipeline could be further developed to support more systematic and repeatable training and evaluation as the dataset expands. This would include automating the training process, standardising evaluation procedures and retaining results across successive training runs to monitor changes in model performance over time. For example, models could be retrained every two months as new quiz data becomes available, allowing performance to be tracked as the dataset grows.
+
+An alternative evaluation approach would be to train models on the full available dataset and subsequently evaluate their performance on newly published quizzes. For example, following a complete training run, a model could be evaluated on the next 20 quizzes collected, before being retrained on the expanded dataset and evaluated on the subsequent 20. Repeating this process would provide an ongoing assessment of performance on previously unseen quiz instances, while making use of all available historical data for training. This would also provide a more practical evaluation of how well the models perform when applied to new instances of the game.
+
+As previously mentioned, evaluating the pretrained models before fine-tuning would help establish the extent to which fine-tuning contributes to their performance, particularly given the possibility that some relevant information may already have been encountered during pretraining. This comparison would provide further context for interpreting the results obtained in this project.
+
+Cross-validation could also be incorporated into the evaluation process to provide a more robust assessment of model performance across different training and test partitions, reducing dependence on a single dataset split. Random cross-validation would be a reasonable approach if the characteristics of the quizzes remain broadly consistent over time. However, an expanding-window approach could provide a more representative assessment of performance on future quizzes by ensuring that each test set contains only observations published after the training data. This would also help identify any changes in model performance as the dataset grows. 
+
+Another area for investigation would be the use of ensemble methods to combine predictions from multiple models. For example, predictions could be aggregated through majority voting or weighted according to individual model performance or prediction confidence. This could potentially improve overall accuracy and reduce reliance on the strengths and weaknesses of any individual approach, although the extent of any benefit would depend on the degree of agreement and complementarity between the models.
+
+Finally, further experimentation could investigate the effects of hyperparameter optimisation and alternative model configurations. However, given the relatively small dataset and the limited information available in the quiz format, expanding the dataset is likely to offer greater potential for improving model performance than extensive optimisation of the existing approaches.
+
+## 6.3. Model Behaviour and Explainability
+
+Further analysis could investigate the cues and characteristics used by models to identify the fabricated headline, providing greater insight into the basis for their predictions. Explainability techniques could be applied where appropriate to identify influential features and examine whether models are relying on meaningful relationships between headlines or exploiting spurious patterns in the data.
+
+Model confidence is another area that could benefit from further investigation. Although confidence scores and their relationship with prediction accuracy have been examined in this project, expanding the dataset would allow these relationships to be monitored across a larger number of predictions which may yield further insight. Additionally, it would be interesting to investigate whether the model's least confident prediction is more likely to correspond to a genuine headline, potentially providing another means of interpreting model outputs.
+
+## 6.4. Human-versus-Model Performance Analysis
+
+As the application collects additional human responses, further analysis could investigate how human performance compares with that of the trained models. This would provide an opportunity to evaluate the relative strengths and weaknesses of human and machine predictions when presented with the same quiz instances, rather than considering model performance in isolation.
+
+In particular, it would be interesting to investigate whether humans and models tend to agree in their predictions in particular quizzes, and whether certain headline characteristics or topics are more or less difficult for one than the other. This could help identify areas where human judgement offers an advantage over model predictions, or conversely where models demonstrate more consistent performance.
+
+A further extension could investigate whether combining human and model predictions offers any improvement over either independently. For example, model predictions could be used to support human decisions, or human responses could be incorporated into an ensemble approach, similar to that suggested for the ensemble approach for multiple models. This would help explore whether human input can improve model predictions, and whether the models can in turn provide useful support for human decision-making.
+
+# 7. Conclusion
+
+This project explored the application of ML to the Three Headlines and a Lie game from Morning Brew, investigating how effectively different modelling approaches could identify the fabricated headline within each quiz. Alongside this, an interactive web application was developed to bring together the modelling work and provide a platform for human participation. The project therefore covered the full project lifecycle, from data ingestion and preparation through experimental investigation of model performance to the development of a user-facing application.
+
+A substantial part of the project involved acquiring and preparing the quiz data for subsequent modelling. This required developing a data ingestion process to retrieve, extract and structure quiz content from the Morning Brew archive, bringing together multiple components to produce a dataset suitable for analysis. Although the process was dependent on the archive's API implementation and has since been affected by changes to that API, it successfully provided the data required for the modelling experiments. The resulting dataset formed the foundation for the subsequent investigation and represents a significant outcome of the project in its own right.
+
+The modelling results demonstrated that most approaches achieved performance substantially above random selection, with the exception of DistilBERT Concat, which appeared to exploit answer-position patterns rather than learn more generalisable features. Notably, the lower bounds of the 95% Wilson confidence intervals for the other models remained above the random baseline, providing further evidence that their performance was not simply attributable to chance. The results therefore suggest that the quiz contains patterns and information that ML models can exploit to identify the fabricated headline. However, the relatively small dataset and test set make it difficult to draw firm conclusions about the significance of performance differences between approaches, while providing limited insight into the specific cues responsible for their predictions. The results from frontier language models also warrant additional caution, as potential exposure to quiz content during pretraining makes it difficult to establish the extent to which their performance reflects generalisable capabilities.
+
+The project also delivered a functioning, deployed web application integrating the results of the trained and evaluated models into an interactive version of the game. Users can complete quizzes, view model performance and compare their own results through a leaderboard, while their responses provide a means of collecting human performance data. The application was tested to provide confidence in its functionality and reliability, establishing a platform that can support further participation and the collection of additional data beyond the scope of the initial modelling experiments.
+
+Overall, the project demonstrated that ML models can achieve meaningful performance on the game, while providing an application through which both model and human performance can be explored. However, if asked which method I would choose to achieve the highest score possible in the game, you might be surprised to hear that it does not involve ML at all. When developing the replacement headline agent, it became apparent that the most straightforward practical approach to identifying the fabricated headline would simply be to perform a web search. Indeed, this would almost certainly be the simplest engineered solution to the problem. However,  simply achieving the highest possible performance was not the primary objective of the project. Rather, the aim was to investigate the modelling problem and develop a complete solution around it. 
+
+The work provides a foundation for potential further investigation, particularly through expanding the dataset, improving the repeatability of model evaluation and examining the relative performance of humans and models as additional responses are collected.
